@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  base: process.env.VITE_BASE ?? "/",
   build: {
     target: "es2022",
     chunkSizeWarningLimit: 900, // main chunk holds three.js core (~380 kB min); the WebGPU build is a separate, lazily loaded chunk
