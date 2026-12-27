@@ -30,7 +30,7 @@ export type LoadSource =
   | { kind: "mesh"; positions: Float32Array; indices: Uint32Array; fileName: string };
 
 export type Req =
-  | { type: "LOAD"; jobId: number; src: LoadSource }
+  | { type: "LOAD"; jobId: number; src: LoadSource; deferManifold?: boolean }
   | { type: "SLICE"; jobId: number; params: SliceParams; range?: [number, number]; rules?: Rule[]; carry?: boolean }
   | {
       type: "EXPORT";
@@ -84,5 +84,5 @@ export type Res =
       indices: Uint32Array;
       triangles: number;
     }
-  | { type: "PREVIEW"; jobId: number; positions: Float32Array; indices: Uint32Array; faces: number }
+  | { type: "PREVIEW"; jobId: number; positions: Float32Array; indices: Uint32Array; faces: number; ms?: number }
   | { type: "ERROR"; jobId: number; code: string; message: string; stack?: string; degradable: boolean };

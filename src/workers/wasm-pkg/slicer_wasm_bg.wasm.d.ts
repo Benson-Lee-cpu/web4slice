@@ -2,6 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const init_panic_hook: () => void;
+export const rust_prepare_mesh: (a: number, b: number, c: number, d: number, e: number) => any;
 export const rust_slice_contour25d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => any;
 export const rust_slice_solid3d: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
 export const rust_warp_mesh: (a: number, b: number, c: number, d: number, e: number, f: any, g: number, h: number) => [number, number, number];

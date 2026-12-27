@@ -1305,6 +1305,28 @@ button:disabled {
   flex: 0 0 auto;
 }
 
+.tele-num.strong {
+  color: var(--text-1);
+  font-weight: 500;
+}
+
+.tele-tris {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.tele-tag {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.tele-arrow {
+  color: var(--accent);
+  font-size: 11px;
+}
+
 .tele-muted {
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
@@ -1986,7 +2008,8 @@ kbd {
   }
 
   .tele-dims,
-  .tele-muted {
+  .tele-muted,
+  .tele-tag {
     display: none;
   }
 

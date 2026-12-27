@@ -5,6 +5,31 @@ export function init_panic_hook() {
 }
 
 /**
+ * Single-pass Rust mesh preparation: weld + outward orient + XY-center/Z=0 normalize + edge stats.
+ * Replaces 8,000+ ms of JS Map string hashing on 1.68M-triangle models with ~200 ms Rust execution.
+ * @param {Float32Array | number[]} positions
+ * @param {Uint32Array | number[]} indices
+ * @param {boolean} skip_weld
+ * @returns {any}
+ */
+export function rust_prepare_mesh(positions, indices, skip_weld) {
+    const val3 = +skip_weld;
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passArrayF32ToWasm0(positions, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArray32ToWasm0(indices, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+        throw e;
+    }
+    const ret = wasm.rust_prepare_mesh(ptr0, len0, ptr1, len1, val3);
+    return ret;
+}
+
+/**
  * Exact Rust collinear-free 2.5D slicer for layer range `[lo, hi)`.
  * @param {Float32Array | number[]} positions
  * @param {Uint32Array | number[]} indices

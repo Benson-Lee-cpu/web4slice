@@ -650,8 +650,10 @@ function StudioDrawer({
                     <div className="model-card">
                       <dl className="metrics-grid">
                         <div>
-                          <dt>預估輸出面數</dt>
-                          <dd className="num">{(s.sliceTriangles || s.info.faceCount).toLocaleString()} 面</dd>
+                          <dt>原始 / 形變後面數</dt>
+                          <dd className="num">
+                            {s.info.faceCount.toLocaleString()} → {(s.sliceTriangles || s.info.faceCount).toLocaleString()}
+                          </dd>
                         </div>
                         <div>
                           <dt>成品尺寸 (mm)</dt>
@@ -832,7 +834,7 @@ export function App() {
             if (fl) loadFile(fl);
           }}
         >
-          {/* Top-left quiet telemetry pill */}
+          {/* Top-left persistent telemetry pill (always displays original -> deformed triangle count!) */}
           {s.info && (
             <div className="stage-telemetry" aria-live="polite">
               <span className={"tele-ico " + (s.info.isManifold ? "ok" : "warn")} aria-label={s.info.isManifold ? "水密流形" : "非封閉網格"}>
@@ -840,7 +842,13 @@ export function App() {
               </span>
               <span className="tele-name">{s.info.fileName}</span>
               <span className="tele-sep" aria-hidden="true" />
-              <span className="tele-num">{s.sliceTriangles > 0 ? `${s.sliceTriangles.toLocaleString()} 面` : `${s.info.faceCount.toLocaleString()} 面`}</span>
+              <span className="tele-tris" title="原始三角形數量 → 形變／切片後三角形數量">
+                <span className="tele-tag">原始</span>
+                <span className="tele-num">{s.info.faceCount.toLocaleString()}</span>
+                <span className="tele-arrow" aria-hidden="true">→</span>
+                <span className="tele-tag">形變後</span>
+                <span className="tele-num strong">{(s.sliceTriangles || s.info.faceCount).toLocaleString()} 面</span>
+              </span>
               {s.dims && (
                 <>
                   <span className="tele-sep tele-dims" aria-hidden="true" />

@@ -62,7 +62,11 @@ export class GeometryClient {
   private lastRawTriangles = 0;
 
   private setCopy(r: Res) { if (r.type === "LOADED") { this.copy = { positions: r.positions, indices: r.indices, fileName: r.info.fileName }; this.version++; } return r; }
-  async load(src: LoadSource) { return this.setCopy(await this.primary.send(jobId => ({ type: "LOAD", jobId, src }), src.kind === "file" ? [src.buffer] : [])); }
+  async load(src: LoadSource, deferManifold = false) {
+    return this.setCopy(
+      await this.primary.send(jobId => ({ type: "LOAD", jobId, src, deferManifold }), src.kind === "file" ? [src.buffer] : [])
+    );
+  }
   private replace(make: (id: number) => Req) { return this.primary.send(make).then(r => this.setCopy(r)); }
   rescale(factor: number) { return this.replace(jobId => ({ type: "RESCALE", jobId, factor })); }
   setScale(scale: number) { return this.replace(jobId => ({ type: "SET_SCALE", jobId, scale })); }

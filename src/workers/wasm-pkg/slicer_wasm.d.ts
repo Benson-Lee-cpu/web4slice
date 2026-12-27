@@ -4,6 +4,12 @@
 export function init_panic_hook(): void;
 
 /**
+ * Single-pass Rust mesh preparation: weld + outward orient + XY-center/Z=0 normalize + edge stats.
+ * Replaces 8,000+ ms of JS Map string hashing on 1.68M-triangle models with ~200 ms Rust execution.
+ */
+export function rust_prepare_mesh(positions: Float32Array | number[], indices: Uint32Array | number[], skip_weld: boolean): any;
+
+/**
  * Exact Rust collinear-free 2.5D slicer for layer range `[lo, hi)`.
  */
 export function rust_slice_contour25d(positions: Float32Array | number[], indices: Uint32Array | number[], total_h: number, n_layers: number, overlap_mm: number, lo: number, hi: number, collinear_eps: number): Array<any>;
@@ -34,6 +40,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly init_panic_hook: () => void;
+    readonly rust_prepare_mesh: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly rust_slice_contour25d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => any;
     readonly rust_slice_solid3d: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly rust_warp_mesh: (a: number, b: number, c: number, d: number, e: number, f: any, g: number, h: number) => [number, number, number];

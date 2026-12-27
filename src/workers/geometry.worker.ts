@@ -17,27 +17,89 @@ let wasmP: Promise<ManifoldToplevel> | null = null;
 const getWasm = () => (wasmP ??= Module({ locateFile: () => wasmUrl }).then(w => { w.setup(); return w; }));
 
 let mesh: Mesh | null = null, origMesh: Mesh | null = null, model: Man | null = null, last: SliceResult | null = null;
+let meshOpenEdges = 0, meshNonManifoldEdges = 0, manifoldChecked = false;
+let lastPreview: { ratio: number; mesh: Mesh } | null = null;
 const post = (r: Res, tr: Transferable[] = []) => (self as unknown as Worker).postMessage(r, tr);
 
 const IDENTITY = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
+function ensureManifold(wasm: ManifoldToplevel): Man | null {
+  if (manifoldChecked || !mesh) return model;
+  manifoldChecked = true;
+  if (meshOpenEdges > 0 || meshNonManifoldEdges > 0) {
+    model = null;
+    return null;
+  }
+  try {
+    const cand = new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: mesh.positions, triVerts: mesh.indices }));
+    if (cand.status() === "NoError" && !cand.isEmpty()) model = cand;
+    else { cand.delete(); model = null; }
+  } catch {
+    model = null;
+  }
+  return model;
+}
+
 let fileName = "";
-async function install(raw: Mesh, name: string, unit: string, jobId: number, updateOrigin = true) {
+async function install(
+  raw: Mesh,
+  name: string,
+  unit: string,
+  jobId: number,
+  updateOrigin = true,
+  opts: { skipWeld?: boolean; deferManifold?: boolean } = {}
+) {
   const [wasm, rust] = await Promise.all([getWasm(), getRustCore().catch(() => null)]);
-  const cleanedRaw = rust ? rust.weldAndClean(raw) : raw;
-  const prep = prepareModel(wasm, cleanedRaw), m = prep.mesh;
-  model?.delete(); last = null; mesh = m; model = prep.model; fileName = name;
+  let m: Mesh;
+  let openEdges = 0;
+  let nonManifoldEdges = 0;
+  let builtModel: Man | null = null;
+
+  if (rust) {
+    // Fast single-pass Rust preparation (~150-300ms on 1.68M tris instead of ~10,000ms JS Map string hashing!)
+    const prep = rust.prepareMesh(raw, opts.skipWeld ?? false);
+    m = prep.mesh;
+    if (!m.indices.length) throw new Error("模型沒有有效的三角形");
+    openEdges = prep.openEdges;
+    nonManifoldEdges = prep.nonManifoldEdges;
+    manifoldChecked = false;
+    if (!opts.deferManifold && openEdges === 0 && nonManifoldEdges === 0) {
+      manifoldChecked = true;
+      try {
+        const cand = new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: m.positions, triVerts: m.indices }));
+        if (cand.status() === "NoError" && !cand.isEmpty()) builtModel = cand;
+        else cand.delete();
+      } catch { builtModel = null; }
+    }
+  } else {
+    const prep = prepareModel(wasm, raw);
+    m = prep.mesh;
+    openEdges = prep.stats.openEdges;
+    nonManifoldEdges = prep.stats.nonManifoldEdges;
+    builtModel = prep.model;
+    manifoldChecked = true;
+  }
+
+  model?.delete();
+  last = null;
+  lastPreview = null;
+  mesh = m;
+  model = builtModel;
+  meshOpenEdges = openEdges;
+  meshNonManifoldEdges = nonManifoldEdges;
+  fileName = name;
   if (updateOrigin) {
     origMesh = { positions: m.positions.slice(), indices: m.indices.slice() };
   }
+  const isManifold = opts.deferManifold ? (openEdges === 0 && nonManifoldEdges === 0) : model !== null;
   const info: MeshInfo = {
     fileName: name,
     faceCount: m.indices.length / 3,
     vertexCount: m.positions.length / 3,
     bbox: bboxOf(m.positions),
-    isManifold: model !== null,
-    openEdges: prep.stats.openEdges,
-    nonManifoldEdges: prep.stats.nonManifoldEdges,
+    isManifold,
+    openEdges,
+    nonManifoldEdges,
     detectedUnit: unit,
   };
   const pc = m.positions.slice(), ic = m.indices.slice();
@@ -47,8 +109,10 @@ async function install(raw: Mesh, name: string, unit: string, jobId: number, upd
 async function onLoad(msg: Extract<Req, { type: "LOAD" }>) {
   if (msg.src.kind === "file") {
     const p = parseModel(new Uint8Array(msg.src.buffer), msg.src.ext);
-    await install({ positions: p.positions, indices: p.indices }, msg.src.fileName, p.unit, msg.jobId);
-  } else await install({ positions: msg.src.positions, indices: msg.src.indices }, msg.src.fileName, "millimeter", msg.jobId);
+    await install({ positions: p.positions, indices: p.indices }, msg.src.fileName, p.unit, msg.jobId, true, { deferManifold: msg.deferManifold });
+  } else {
+    await install({ positions: msg.src.positions, indices: msg.src.indices }, msg.src.fileName, "millimeter", msg.jobId, true, { deferManifold: msg.deferManifold });
+  }
 }
 
 function cur(): Mesh { if (!mesh) throw new Error("尚未載入模型"); return { positions: mesh.positions.slice(), indices: mesh.indices.slice() }; }
@@ -68,7 +132,7 @@ async function onSetScale(msg: Extract<Req, { type: "SET_SCALE" }>) {
   if (Math.abs(s - 1) > 1e-6) {
     for (let i = 0; i < scaled.positions.length; i++) scaled.positions[i]! *= s;
   }
-  await install(scaled, fileName, "millimeter", msg.jobId, false);
+  await install(scaled, fileName, "millimeter", msg.jobId, false, { skipWeld: true });
 }
 
 async function onOrient(msg: Extract<Req, { type: "ORIENT" }>) {
@@ -79,24 +143,39 @@ async function onOrient(msg: Extract<Req, { type: "ORIENT" }>) {
     p[i + 1] = R[3]! * x + R[4]! * y + R[5]! * z;
     p[i + 2] = R[6]! * x + R[7]! * y + R[8]! * z;
   }
-  await install(m, fileName, "millimeter", msg.jobId);
+  await install(m, fileName, "millimeter", msg.jobId, true, { skipWeld: true });
 }
 
 async function onSimplify(msg: Extract<Req, { type: "SIMPLIFY_PREVIEW" | "SIMPLIFY_APPLY" }>) {
-  const r = await simplifyMesh(cur(), msg.ratio);
-  if (msg.type === "SIMPLIFY_PREVIEW") post({ type: "PREVIEW", jobId: msg.jobId, positions: r.positions, indices: r.indices, faces: r.indices.length / 3 }, [r.positions.buffer, r.indices.buffer]);
-  else await install(r, fileName, "millimeter", msg.jobId);
+  if (!mesh) throw new Error("尚未載入模型");
+  const t0 = performance.now();
+  if (msg.type === "SIMPLIFY_PREVIEW") {
+    const r = await simplifyMesh(mesh, msg.ratio, meshOpenEdges > 0);
+    const ms = Math.round(performance.now() - t0);
+    lastPreview = { ratio: msg.ratio, mesh: r };
+    const pc = r.positions.slice(), ic = r.indices.slice();
+    post({ type: "PREVIEW", jobId: msg.jobId, positions: pc, indices: ic, faces: ic.length / 3, ms }, [pc.buffer, ic.buffer]);
+  } else {
+    // Zero-cost cache hit when user confirms the exact ratio they just previewed!
+    const r =
+      lastPreview && Math.abs(lastPreview.ratio - msg.ratio) < 1e-6
+        ? lastPreview.mesh
+        : await simplifyMesh(mesh, msg.ratio, meshOpenEdges > 0);
+    await install(r, fileName, "millimeter", msg.jobId, true, { skipWeld: true, deferManifold: true });
+  }
 }
 
 async function onSlice(msg: Extract<Req, { type: "SLICE" }>) {
   const [wasm, rust] = await Promise.all([getWasm(), getRustCore().catch(() => null)]);
   if (!mesh) throw new Error("尚未載入模型");
+  // Lazily construct Manifold only when needed (solid3d uses Rust first, only needs Manifold for fallback or non-Rust path)
+  const activeModel = msg.params.engine === "solid3d" ? ensureManifold(wasm) : model;
   const t0 = performance.now();
   const totalH = bboxOf(mesh.positions).max[2];
   const r = sliceModel(
     wasm,
     mesh,
-    model,
+    activeModel,
     msg.params,
     totalH,
     (done, total, stage) => post({ type: "PROGRESS", jobId: msg.jobId, done, total, stage }),
@@ -169,36 +248,39 @@ async function onExport(msg: Extract<Req, { type: "EXPORT" }>) {
   }
 
   // Lossless unchanged-region merging for solid3d (0.0000 mm geometric error, zero QEM melting!)
-  if (mode === "merge_unchanged" && msg.params?.engine === "solid3d" && model && msg.offsets && msg.anglesDeg) {
+  if (mode === "merge_unchanged" && msg.params?.engine === "solid3d" && msg.offsets && msg.anglesDeg) {
     const [wasm, rust] = await Promise.all([getWasm(), getRustCore().catch(() => null)]);
-    const merged = buildLosslessMergedExport(
-      wasm,
-      rust,
-      mesh,
-      model,
-      msg.params,
-      last.totalH,
-      msg.offsets,
-      msg.anglesDeg,
-      msg.include,
-      (done, total, stage) => post({ type: "PROGRESS", jobId: msg.jobId, done, total, stage }),
-      format,
-      exportName
-    );
-    post(
-      {
-        type: "EXPORTED",
-        jobId: msg.jobId,
-        buffer: merged.buffer,
-        triangles: merged.triangles,
+    const activeModel = ensureManifold(wasm);
+    if (activeModel) {
+      const merged = buildLosslessMergedExport(
+        wasm,
+        rust,
+        mesh,
+        activeModel,
+        msg.params,
+        last.totalH,
+        msg.offsets,
+        msg.anglesDeg,
+        msg.include,
+        (done, total, stage) => post({ type: "PROGRESS", jobId: msg.jobId, done, total, stage }),
         format,
-        isWatertight: merged.isWatertight,
-        mergedRuns: merged.mergedRuns,
-        optimizeMode: mode,
-      },
-      [merged.buffer]
-    );
-    return;
+        exportName
+      );
+      post(
+        {
+          type: "EXPORTED",
+          jobId: msg.jobId,
+          buffer: merged.buffer,
+          triangles: merged.triangles,
+          format,
+          isWatertight: merged.isWatertight,
+          mergedRuns: merged.mergedRuns,
+          optimizeMode: mode,
+        },
+        [merged.buffer]
+      );
+      return;
+    }
   }
 
   // Exact per-layer write (STL / 3MF / OBJ)

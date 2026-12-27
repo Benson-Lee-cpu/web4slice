@@ -1,4 +1,5 @@
 import initRust, {
+  rust_prepare_mesh,
   rust_slice_contour25d,
   rust_slice_solid3d,
   rust_warp_mesh,
@@ -11,6 +12,7 @@ import type { Mesh } from "./clean";
 
 export interface RustCoreApi {
   weldAndClean(m: Mesh): Mesh;
+  prepareMesh(m: Mesh, skipWeld?: boolean): { mesh: Mesh; openEdges: number; nonManifoldEdges: number };
   warpMesh(m: Mesh, totalH: number, rules: readonly Rule[], carry: boolean, numLayers: number): { mesh: Mesh; openEdges: number; nonManifoldEdges: number };
   sliceSolid3d(m: Mesh, intervals: Float64Array): (Mesh | null)[];
   sliceContour25d(m: Mesh, totalH: number, nLayers: number, overlapMm: number, lo: number, hi: number, collinearEps: number): Mesh[];
@@ -34,6 +36,19 @@ export function getRustCore(): Promise<RustCoreApi> {
         weldAndClean(m: Mesh): Mesh {
           const r = rust_weld_and_clean(m.positions, m.indices) as { positions: Float32Array; indices: Uint32Array };
           return { positions: r.positions, indices: r.indices };
+        },
+        prepareMesh(m: Mesh, skipWeld = false) {
+          const r = rust_prepare_mesh(m.positions, m.indices, skipWeld) as {
+            positions: Float32Array;
+            indices: Uint32Array;
+            openEdges: number;
+            nonManifoldEdges: number;
+          };
+          return {
+            mesh: { positions: r.positions, indices: r.indices },
+            openEdges: r.openEdges,
+            nonManifoldEdges: r.nonManifoldEdges,
+          };
         },
         warpMesh(m: Mesh, totalH: number, rules: readonly Rule[], carry: boolean, numLayers: number) {
           const r = rust_warp_mesh(m.positions, m.indices, totalH, rules, carry, numLayers) as {

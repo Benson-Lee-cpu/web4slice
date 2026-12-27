@@ -79,7 +79,14 @@ class Preview {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     g.setIndex(new THREE.BufferAttribute(indices, 1));
-    g.computeVertexNormals();
+    const triCount = indices.length / 3;
+    // Skip heavy CPU vertex normal computation on massive >120k meshes (use GPU dFdx/dFdy flat shading instead!)
+    const useFlat = triCount > 120_000;
+    if (this.mat.flatShading !== useFlat) {
+      this.mat.flatShading = useFlat;
+      this.mat.needsUpdate = true;
+    }
+    if (!useFlat) g.computeVertexNormals();
     this.mesh = new THREE.Mesh(g, this.mat);
     this.wire = new THREE.Mesh(g, this.wireMat);
     this.wire.visible = this.showWire;
@@ -132,6 +139,7 @@ export function SimplifyDialog() {
   const [pct, setPct] = useState(0);
   const [wire, setWire] = useState(false);
   const [actual, setActual] = useState<number | null>(faces);
+  const [previewMs, setPreviewMs] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -159,6 +167,7 @@ export function SimplifyDialog() {
       const b = getSimplifyBase();
       if (b) pv.current?.setMesh(b.positions, b.indices);
       setActual(faces);
+      setPreviewMs(null);
       setBusy(false);
       return;
     }
@@ -170,11 +179,12 @@ export function SimplifyDialog() {
         if (my !== seq.current) return;
         pv.current?.setMesh(r.positions, r.indices);
         setActual(r.faces);
+        setPreviewMs(r.ms ?? null);
       } catch {
         /* keep previous preview */
       }
       if (my === seq.current) setBusy(false);
-    }, 160);
+    }, 120);
     return () => clearTimeout(t);
   }, [pct, faces]);
 
@@ -240,9 +250,10 @@ export function SimplifyDialog() {
               <span>保留原始完整網格（<strong className="num">{faces.toLocaleString()}</strong> 面）</span>
             ) : (
               <span>
-                減少 <strong className="num">{pct}%</strong> · 預估{" "}
+                減少 <strong className="num">{pct}%</strong> ·{" "}
                 <strong className="num">{shown.toLocaleString()}</strong> 面（原始{" "}
-                <span className="num">{faces.toLocaleString()}</span> 面）
+                <span className="num">{faces.toLocaleString()}</span> 面
+                {previewMs !== null ? ` · ${previewMs} ms` : ""}）
               </span>
             )}
           </div>

@@ -224,11 +224,25 @@ function describe(i: MeshInfo) {
 const fail = (title: string, e: unknown) => { const er = e as Error; set({ busy: false, progress: null, error: { title, message: er?.message ?? String(e), stack: er?.stack } }); };
 
 let simplifyBase: { positions: Float32Array; indices: Uint32Array } | null = null;
-const applyLoaded = (info: MeshInfo, extra = "", resetScale = true) => {
+const applyLoaded = (
+  info: MeshInfo,
+  extra = "",
+  opts: { resetScale?: boolean; resetDeform?: boolean } = { resetScale: true, resetDeform: false }
+) => {
+  const { resetScale = true, resetDeform = false } = opts;
   const summary = describe(info) + extra;
   const sz = sizeOf(info);
   const basePatch = resetScale
     ? { modelScale: 1, baseSizeMm: [sz[0]!, sz[1]!, sz[2]!] as [number, number, number] }
+    : {};
+  const deformPatch = resetDeform
+    ? {
+        rules: [] as Rule[],
+        selected: -1,
+        carry: true,
+        picking: false,
+        form: { ...DEFAULT_FORM, start: 1, end: get().params.layerCount },
+      }
     : {};
   set({
     info,
@@ -236,16 +250,19 @@ const applyLoaded = (info: MeshInfo, extra = "", resetScale = true) => {
     status: summary,
     slots: [],
     sliceTriangles: 0,
+    sliceMs: null,
     dims: null,
     unitHint: resetScale ? needsUnitHint(info.bbox.min, info.bbox.max) : false,
     ...basePatch,
+    ...deformPatch,
   });
   viewport?.setLayers([]); viewport?.setAxes(null);
 };
 async function afterLoad(r: Awaited<ReturnType<GeometryClient["load"]>>, promptSimplify = false) {
   if (r.type === "ERROR") { fail("讀取失敗", Object.assign(new Error(r.message), { stack: r.stack })); return; }
   if (r.type !== "LOADED") return;
-  applyLoaded(r.info);
+  // Every new model load resets all deformation rules & sliders to clean 0 defaults
+  applyLoaded(r.info, "", { resetScale: true, resetDeform: true });
   if ((promptSimplify && r.info.faceCount >= 12) || r.info.faceCount > 10000) {
     simplifyBase = { positions: r.positions, indices: r.indices };
     set({ simplify: { faces: r.info.faceCount, fileName: r.info.fileName } });
@@ -285,7 +302,7 @@ export async function finishSimplify(ratio: number) {
       const r = await client.simplifyApply(ratio);
       set({ busy: false, progress: null });
       if (r.type === "ERROR") set({ notice: `簡化失敗，保持原解析度載入。\n${r.message}` });
-      else if (r.type === "LOADED") applyLoaded(r.info, `（已減面 ${Math.round(ratio * 100)}%）`);
+      else if (r.type === "LOADED") applyLoaded(r.info, `（已減面 ${Math.round(ratio * 100)}%）`, { resetScale: true, resetDeform: false });
     } catch (e) { set({ busy: false, progress: null, notice: `簡化失敗，保持原解析度載入。\n${(e as Error).message}` }); }
   }
   await runSlice();
@@ -312,7 +329,7 @@ export async function commitModelScale(scale: number) {
     set({ busy: false, progress: null });
     if (r.type === "LOADED") {
       set({ modelScale: clamped });
-      applyLoaded(r.info, "", false);
+      applyLoaded(r.info, "", { resetScale: false, resetDeform: false });
       await runSlice(false);
     } else if (r.type === "ERROR") {
       viewport?.setPreviewScale(1);
@@ -330,7 +347,7 @@ export async function applyUnitScale(k: number) {
   set({ unitHint: false, busy: true, progress: { done: 0, total: 1, stage: "縮放模型" } });
   try {
     const r = await client.rescale(k); set({ busy: false, progress: null });
-    if (r.type === "LOADED") { applyLoaded(r.info, `（已套用 ×${k} 縮放）`); await runSlice(); } else if (r.type === "ERROR") fail("縮放失敗", new Error(r.message));
+    if (r.type === "LOADED") { applyLoaded(r.info, `（已套用 ×${k} 縮放）`, { resetScale: true, resetDeform: false }); await runSlice(); } else if (r.type === "ERROR") fail("縮放失敗", new Error(r.message));
   } catch (e) { fail("縮放失敗", e); }
 }
 
@@ -352,7 +369,7 @@ async function doPick(normal: [number, number, number]) {
   try {
     const r = await client.orient(normal); set({ busy: false, progress: null, picking: false }); await viewport?.setPickMesh(null);
     if (r.type !== "LOADED") { if (r.type === "ERROR") fail("貼地失敗", new Error(r.message)); return; }
-    applyLoaded(r.info, ""); set({ status: `底面已對齊 · 尺寸 ${fmt1(sizeOf(r.info))} mm` });
+    applyLoaded(r.info, "", { resetScale: true, resetDeform: false }); set({ status: `底面已對齊 · 尺寸 ${fmt1(sizeOf(r.info))} mm` });
     await runSlice();
   } catch (e) { set({ picking: false }); await viewport?.setPickMesh(null); fail("貼地失敗", e); }
 }
@@ -364,7 +381,8 @@ export async function loadFile(file: File) {
   try {
     if (file.size > MAX_FILE_BYTES) throw new Error("檔案過大（上限 1 GB）");
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "stl", buffer = await file.arrayBuffer();
-    const r = await client.load({ kind: "file", buffer, ext, fileName: file.name }); set({ busy: false, progress: null }); await afterLoad(r, true);
+    // Defer Manifold construction until after user chooses reduction % in SimplifyDialog
+    const r = await client.load({ kind: "file", buffer, ext, fileName: file.name }, true); set({ busy: false, progress: null }); await afterLoad(r, true);
   } catch (e) { fail("讀取失敗", e); }
 }
 export async function loadDemo(kind: "cyl" | "box" | "fru") {
