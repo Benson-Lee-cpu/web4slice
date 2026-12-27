@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useStore, previewModelScale, commitModelScale } from "../state/store";
-import { ScaleIcon } from "./Icons";
+import { LockIcon, ScaleIcon } from "./Icons";
 
 const SCALE_PRESETS = [50, 100, 200] as const;
 
@@ -145,12 +145,13 @@ export function SizeStatusBar() {
             <span className="size-unit">%</span>
           </label>
 
-          <label className="size-input-pill" title="直接輸入目標高度 Z (mm)，等比縮放">
+          <label className="size-input-pill" title="等比鎖定：輸入目標高度 Z (mm) 將自動等比縮放 X / Y / Z">
+            <span className="size-lock-ico" aria-hidden="true"><LockIcon /></span>
             <span className="size-unit">高</span>
             <input
               type="text"
               inputMode="decimal"
-              aria-label="模型目標高度（公釐）"
+              aria-label="模型目標高度（等比鎖定，公釐）"
               className="size-num wide"
               value={heightText}
               disabled={disabled}

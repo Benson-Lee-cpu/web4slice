@@ -56,6 +56,7 @@ export class Viewport {
   private bestEffort: boolean[] = [];
   private layerTris = 0;
   private axes: THREE.Group | null = null;
+  private trajectory: THREE.Group | null = null;
   private lastDims: Dims | null = null;
   private dirty = true;
   private lastT = performance.now();
@@ -380,6 +381,47 @@ export class Viewport {
     this.dirty = true;
   }
 
+  /**
+   * Renders a sleek 3D warm-copper center trajectory polyline + optional spiral pivot axis.
+   * Gives immediate spatial feedback for cumulative linear & spiral deformation.
+   */
+  setTrajectory(pathPts: Float32Array | null, pivotXY: [number, number] | null, totalH: number) {
+    if (this.trajectory) {
+      this.scene.remove(this.trajectory);
+      disposeGroup(this.trajectory);
+      this.trajectory = null;
+    }
+    if (this.pickMesh || (!pathPts && !pivotXY) || totalH <= 0) {
+      this.dirty = true;
+      return;
+    }
+    const g = new THREE.Group();
+    if (pathPts && pathPts.length >= 6) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pathPts, 3));
+      const mat = new THREE.LineBasicMaterial({ color: "#D9822B", depthTest: false, transparent: true, opacity: 0.92 });
+      const line = new THREE.Line(geo, mat);
+      line.renderOrder = 10;
+      g.add(line);
+    }
+    if (pivotXY && (Math.abs(pivotXY[0]) > 1e-4 || Math.abs(pivotXY[1]) > 1e-4)) {
+      const [px, py] = pivotXY;
+      const arm = Math.max(4, Math.min(14, totalH * 0.04));
+      const pts = [
+        px, py, 0, px, py, totalH,
+        px - arm, py, 0.1, px + arm, py, 0.1,
+        px, py - arm, 0.1, px, py + arm, 0.1,
+      ];
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+      const pMat = new THREE.LineBasicMaterial({ color: "#E5923D", transparent: true, opacity: 0.55 });
+      g.add(new THREE.LineSegments(pGeo, pMat));
+    }
+    this.trajectory = g;
+    this.scene.add(g);
+    this.dirty = true;
+  }
+
   async setPickMesh(m: { positions: Float32Array; indices: Uint32Array } | null, cb?: (n: [number, number, number]) => void) {
     if (this.pickMesh) {
       this.scene.remove(this.pickMesh);
@@ -504,6 +546,11 @@ export class Viewport {
     if (this.pickMesh) {
       this.pickMesh.geometry.dispose();
       this.pickMesh = null;
+    }
+    if (this.trajectory) {
+      this.scene.remove(this.trajectory);
+      disposeGroup(this.trajectory);
+      this.trajectory = null;
     }
     this.pickEdge?.material.dispose();
     this.edgeMat.material.dispose();

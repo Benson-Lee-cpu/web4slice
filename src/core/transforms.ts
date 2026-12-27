@@ -3,6 +3,8 @@ export interface Rule {
   dxMm: number; dyMm: number;
   spiralCxMm: number; spiralCyMm: number; spiralDthDeg: number;
   keepOrientation: boolean; selfDthDeg: number;
+  /** Default true when omitted. */
+  enabled?: boolean;
 }
 
 export interface ContinuousTransform {
@@ -30,6 +32,7 @@ export function computeLayerTransforms(rules: readonly Rule[], carry: boolean, n
   const offsets = new Float64Array(numLayers * 2); // [ox0, oy0, ox1, ...]
   const anglesDeg = new Float64Array(numLayers);
   for (const r of rules) {
+    if (r.enabled === false) continue;
     const s = Math.min(r.start, r.end), e = Math.max(r.start, r.end);
     const cx = r.spiralCxMm, cy = r.spiralCyMm;
     for (let idx = 0; idx < numLayers; idx++) {
@@ -66,6 +69,7 @@ export function evaluateContinuousTransform(
   const u = Math.max(0, Math.min(numLayers, (z / totalH) * numLayers));
   let ox = 0, oy = 0, angleDeg = 0;
   for (const r of rules) {
+    if (r.enabled === false) continue;
     const s = Math.min(r.start, r.end), e = Math.max(r.start, r.end);
     const u0 = s - 1, u1 = e;
     let k = 0;
@@ -102,6 +106,7 @@ export function planWarpZPlanes(
   const raw: number[] = [];
 
   for (const r of rules) {
+    if (r.enabled === false) continue;
     const s = Math.min(r.start, r.end), e = Math.max(r.start, r.end);
     const z0 = Math.max(0, Math.min(totalH, (s - 1) * sh));
     const z1 = Math.max(0, Math.min(totalH, e * sh));

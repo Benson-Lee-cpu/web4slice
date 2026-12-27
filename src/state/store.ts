@@ -1,11 +1,11 @@
 import { create } from "zustand";
-import { computeLayerTransforms, formatRule, type Rule } from "../core/transforms";
+import { computeLayerTransforms, evaluateContinuousTransform, formatRule, type Rule } from "../core/transforms";
 import { computeDims, type Dims } from "../core/dims";
 import { cmToMm } from "../core/units";
 import { demoBox, demoCylinderHemisphere, demoFrustum, demoSphere } from "../core/demos";
 import { GeometryClient } from "../workers/pool";
 import { layerMatrix } from "../io/stlWriter";
-import type { ExportFormat, ExportOptimizeMode, LayerSlot, MeshInfo, SliceParams } from "../workers/protocol";
+import type { ExportFormat, ExportOptimizeMode, LayerSlot, MeshInfo, PrintMetrics, SliceParams } from "../workers/protocol";
 import type { MaterialFinish, Viewport } from "../render/viewport";
 import { detectCaps, evaluateEnv, type EnvIssue } from "../core/env";
 import { needsUnitHint } from "../core/units";
@@ -17,6 +17,26 @@ export const DEFAULT_FORM: Form = { start: 1, end: 10, fbCm: 0, lrCm: 0, cxCm: 0
 export const MAX_LAYERS = 5000;
 export const DEFAULT_COLORS = { bg: "#101216", grid: "#262B35", odd: "#E4DED4", even: "#9B9388" } as const;
 
+const FORMAT_STORAGE_KEY = "web4slice.exportFormat";
+function loadSavedFormat(): ExportFormat {
+  try {
+    const v = localStorage.getItem(FORMAT_STORAGE_KEY);
+    if (v === "stl" || v === "3mf" || v === "obj") return v;
+  } catch { /* ignore */ }
+  return "stl";
+}
+
+interface RuleSnapshot {
+  rules: Rule[];
+  selected: number;
+  form: Form;
+  carry: boolean;
+}
+const MAX_HISTORY = 30;
+let historyPast: RuleSnapshot[] = [];
+let historyFuture: RuleSnapshot[] = [];
+let feedbackTimer = 0;
+
 interface State {
   info: MeshInfo | null;
   params: SliceParams;
@@ -26,11 +46,19 @@ interface State {
   carry: boolean;
   form: Form;
   selected: number;
+  ruleFeedback: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  showTrajectory: boolean;
   slots: LayerSlot[];
   sliceH: number;
+  totalH: number;
   sliceTriangles: number;
   sliceMs: number | null;
   dims: Dims | null;
+  printMetrics: PrintMetrics | null;
+  stepOverhangDeg: number;
+  stepOverhangLayers: number;
   modelScale: number;
   baseSizeMm: [number, number, number] | null;
   view: ViewSettings;
@@ -43,24 +71,32 @@ interface State {
   backend: string;
   envIssues: EnvIssue[];
   unitHint: boolean;
-  simplify: { faces: number; fileName: string } | null;
+  simplify: { faces: number; fileName: string; reopened?: boolean } | null;
   picking: boolean;
   exportConfirm: number[] | null;
 }
 export const useStore = create<State>(() => ({
   info: null,
   params: { engine: "solid3d", layerCount: 10, overlapMm: 0, contourSimplifyMm: 0.0001 },
-  exportFormat: "stl",
+  exportFormat: loadSavedFormat(),
   exportOptimize: "merge_unchanged",
   rules: [],
   carry: true,
   form: { ...DEFAULT_FORM },
   selected: -1,
+  ruleFeedback: null,
+  canUndo: false,
+  canRedo: false,
+  showTrajectory: false,
   slots: [],
   sliceH: 0,
+  totalH: 0,
   sliceTriangles: 0,
   sliceMs: null,
   dims: null,
+  printMetrics: null,
+  stepOverhangDeg: 0,
+  stepOverhangLayers: 0,
   modelScale: 1,
   baseSizeMm: null,
   view: { ...DEFAULT_COLORS, showEdges: false, finish: "plaster" },
@@ -92,15 +128,96 @@ export function attachViewport(v: Viewport) {
 export function initEnv() { set({ envIssues: evaluateEnv(detectCaps()) }); }
 export const dismissEnv = () => set({ envIssues: [] });
 
-// ---------- rules ----------
-export const formToRule = (f: Form): Rule => ({
+// ---------- rules + undo/redo ----------
+export const formToRule = (f: Form, enabled = true): Rule => ({
   start: f.start, end: f.end, dxMm: cmToMm(f.lrCm), dyMm: cmToMm(f.fbCm), spiralCxMm: cmToMm(f.cxCm), spiralCyMm: cmToMm(f.cyCm),
-  spiralDthDeg: f.dth, keepOrientation: f.keepOri, selfDthDeg: f.meshDth,
+  spiralDthDeg: f.dth, keepOrientation: f.keepOri, selfDthDeg: f.meshDth, enabled,
 });
 const ruleToForm = (r: Rule): Form => ({
   start: r.start, end: r.end, lrCm: r.dxMm / 10, fbCm: r.dyMm / 10, cxCm: r.spiralCxMm / 10, cyCm: r.spiralCyMm / 10, dth: r.spiralDthDeg, keepOri: r.keepOrientation, meshDth: r.selfDthDeg,
 });
 export { formatRule };
+
+const rulesEqual = (a: Rule, b: Rule) =>
+  a.start === b.start &&
+  a.end === b.end &&
+  Math.abs(a.dxMm - b.dxMm) < 1e-6 &&
+  Math.abs(a.dyMm - b.dyMm) < 1e-6 &&
+  Math.abs(a.spiralCxMm - b.spiralCxMm) < 1e-6 &&
+  Math.abs(a.spiralCyMm - b.spiralCyMm) < 1e-6 &&
+  Math.abs(a.spiralDthDeg - b.spiralDthDeg) < 1e-6 &&
+  a.keepOrientation === b.keepOrientation &&
+  Math.abs(a.selfDthDeg - b.selfDthDeg) < 1e-6;
+
+function showRuleFeedback(msg: string | null) {
+  if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = 0; }
+  set({ ruleFeedback: msg });
+  if (msg) feedbackTimer = window.setTimeout(() => { feedbackTimer = 0; set({ ruleFeedback: null }); }, 3600);
+}
+
+function takeSnapshot(): RuleSnapshot {
+  const s = get();
+  return {
+    rules: s.rules.map(r => ({ ...r })),
+    selected: s.selected,
+    form: { ...s.form },
+    carry: s.carry,
+  };
+}
+
+let lastFormPushAt = 0;
+function pushHistory(coalesceMs = 0) {
+  const now = performance.now();
+  if (coalesceMs > 0 && now - lastFormPushAt < coalesceMs && historyPast.length > 0) return;
+  lastFormPushAt = now;
+  historyPast.push(takeSnapshot());
+  if (historyPast.length > MAX_HISTORY) historyPast.shift();
+  historyFuture = [];
+  set({ canUndo: historyPast.length > 0, canRedo: false });
+}
+
+function clearHistory() {
+  historyPast = [];
+  historyFuture = [];
+  set({ canUndo: false, canRedo: false, ruleFeedback: null });
+}
+
+function triggerRuleRefresh() {
+  if (get().params.engine === "warp") scheduleWarpUpdate();
+  else scheduleRecompute();
+}
+
+export function undo() {
+  const prev = historyPast.pop();
+  if (!prev) return;
+  historyFuture.push(takeSnapshot());
+  set({
+    rules: prev.rules,
+    selected: prev.selected,
+    form: prev.form,
+    carry: prev.carry,
+    canUndo: historyPast.length > 0,
+    canRedo: historyFuture.length > 0,
+    ruleFeedback: null,
+  });
+  triggerRuleRefresh();
+}
+
+export function redo() {
+  const next = historyFuture.pop();
+  if (!next) return;
+  historyPast.push(takeSnapshot());
+  set({
+    rules: next.rules,
+    selected: next.selected,
+    form: next.form,
+    carry: next.carry,
+    canUndo: historyPast.length > 0,
+    canRedo: historyFuture.length > 0,
+    ruleFeedback: null,
+  });
+  triggerRuleRefresh();
+}
 
 // Debounced live re-warp when rules change in continuous "warp" mode
 let warpTimer = 0;
@@ -116,37 +233,87 @@ function scheduleWarpUpdate() {
 }
 
 export function setForm(patch: Partial<Form>) {
+  pushHistory(500);
   const form = { ...get().form, ...patch }, { selected, rules } = get();
   if (selected >= 0 && selected < rules.length) {
-    const r = rules.slice(); r[selected] = formToRule(form);
-    set({ form, rules: r });
-    if (get().params.engine === "warp") scheduleWarpUpdate();
-    else scheduleRecompute();
-  } else set({ form });
+    const r = rules.slice();
+    r[selected] = formToRule(form, rules[selected]!.enabled !== false);
+    set({ form, rules: r, ruleFeedback: null });
+    triggerRuleRefresh();
+  } else {
+    set({ form, ruleFeedback: null });
+    scheduleRecompute();
+  }
 }
+
 export function addRule() {
-  const rules = [...get().rules, formToRule(get().form)];
-  set({ rules, selected: rules.length - 1 });
-  if (get().params.engine === "warp") scheduleWarpUpdate();
-  else scheduleRecompute();
+  const { form, rules } = get();
+  const hasShift = Math.abs(form.fbCm) > 1e-6 || Math.abs(form.lrCm) > 1e-6;
+  const hasSpiralOrbit = Math.abs(form.dth) > 1e-6 && (Math.abs(form.cxCm) > 1e-6 || Math.abs(form.cyCm) > 1e-6 || !form.keepOri);
+  const hasSelfSpin = Math.abs(form.meshDth) > 1e-6;
+  if (!hasShift && !hasSpiralOrbit && !hasSelfSpin) {
+    if (Math.abs(form.dth) > 1e-6 && form.cxCm === 0 && form.cyCm === 0 && form.keepOri) {
+      showRuleFeedback("旋轉中心為 (0, 0) 且勾選僅平移時不會產生偏移，請調整中心 X / Y。");
+    } else {
+      showRuleFeedback("請先拖曳滑桿調整至少一項平移或旋轉數值。");
+    }
+    return;
+  }
+  const cand = formToRule(form, true);
+  const dupIdx = rules.findIndex(r => rulesEqual(r, cand));
+  if (dupIdx >= 0) {
+    set({ selected: dupIdx });
+    showRuleFeedback(`此設定與第 ${dupIdx + 1} 條規則完全相同，已為你選取該條規則。`);
+    return;
+  }
+  pushHistory(0);
+  const next = [...rules, cand];
+  set({ rules: next, selected: next.length - 1, ruleFeedback: null });
+  triggerRuleRefresh();
 }
+
+export function removeRuleAt(index: number) {
+  const { rules, selected } = get();
+  if (index < 0 || index >= rules.length) return;
+  pushHistory(0);
+  const next = rules.filter((_, i) => i !== index);
+  const nextSel = next.length === 0 ? -1 : index === selected ? Math.min(index, next.length - 1) : selected > index ? selected - 1 : selected;
+  const nextForm = nextSel >= 0 ? ruleToForm(next[nextSel]!) : get().form;
+  set({ rules: next, selected: nextSel, form: nextForm, ruleFeedback: null });
+  triggerRuleRefresh();
+}
+
 export function removeRule() {
-  const { selected, rules } = get(); if (selected < 0) return;
-  const next = rules.filter((_, i) => i !== selected);
-  set({ rules: next, selected: Math.min(selected, next.length - 1) });
-  if (get().params.engine === "warp") scheduleWarpUpdate();
-  else scheduleRecompute();
+  const { selected } = get();
+  if (selected >= 0) removeRuleAt(selected);
 }
-export function selectRule(i: number) { const r = get().rules[i]; if (r) set({ selected: i, form: ruleToForm(r) }); }
+
+export function toggleRuleEnabled(index: number) {
+  const { rules } = get();
+  const r = rules[index];
+  if (!r) return;
+  pushHistory(0);
+  const next = rules.slice();
+  next[index] = { ...r, enabled: r.enabled === false };
+  set({ rules: next, ruleFeedback: null });
+  triggerRuleRefresh();
+}
+
+export function selectRule(i: number) { const r = get().rules[i]; if (r) set({ selected: i, form: ruleToForm(r), ruleFeedback: null }); }
 export function setCarry(carry: boolean) {
+  pushHistory(0);
   set({ carry });
-  if (get().params.engine === "warp") scheduleWarpUpdate();
-  else scheduleRecompute();
+  triggerRuleRefresh();
+}
+export function setShowTrajectory(showTrajectory: boolean) {
+  set({ showTrajectory });
+  scheduleRecompute();
 }
 export function setExportOptimize(mode: ExportOptimizeMode) {
   set({ exportOptimize: mode });
 }
 export function setExportFormat(exportFormat: ExportFormat) {
+  try { localStorage.setItem(FORMAT_STORAGE_KEY, exportFormat); } catch { /* ignore */ }
   set({ exportFormat });
 }
 
@@ -189,12 +356,59 @@ export function currentTransforms() {
   return computeLayerTransforms(rules, carry, slots.length);
 }
 function recompute() {
-  const { slots } = get();
-  if (!slots.length) { viewport?.setAxes(null); set({ dims: null }); return; }
+  const { slots, rules, carry, form, totalH, sliceH, params, showTrajectory } = get();
+  if (!slots.length) {
+    viewport?.setAxes(null);
+    viewport?.setTrajectory(null, null, 0);
+    set({ dims: null, stepOverhangDeg: 0, stepOverhangLayers: 0 });
+    return;
+  }
   const { offsets, anglesDeg } = currentTransforms();
   viewport?.setTransforms(offsets, anglesDeg);
   const dims = computeDims(slots.map(s => ({ ok: s.status === "ok", zMin: s.zMin, zMax: s.zMax, hullXY: s.hullXY })), offsets, anglesDeg);
-  set({ dims }); viewport?.setAxes(dims);
+  viewport?.setAxes(dims);
+
+  // Layer-to-layer XY step overhang check (for sliced engines)
+  let maxStepDeg = 0;
+  let over45Count = 0;
+  if (params.engine !== "warp" && slots.length > 1 && sliceH > 1e-6) {
+    for (let i = 1; i < slots.length; i++) {
+      const dx = offsets[i * 2]! - offsets[(i - 1) * 2]!;
+      const dy = offsets[i * 2 + 1]! - offsets[(i - 1) * 2 + 1]!;
+      const stepMm = Math.hypot(dx, dy);
+      if (stepMm > 1e-5) {
+        const deg = (Math.atan2(stepMm, sliceH) * 180) / Math.PI;
+        if (deg > maxStepDeg) maxStepDeg = deg;
+        if (deg > 45) over45Count++;
+      }
+    }
+  }
+  set({ dims, stepOverhangDeg: Math.round(maxStepDeg * 10) / 10, stepOverhangLayers: over45Count });
+
+  // 3D Center Trajectory + Spiral Pivot Axis visualization (shown in Deform step or when active rules exist)
+  const activeRules = rules.filter(r => r.enabled !== false);
+  const previewRules = activeRules.length > 0 ? activeRules : (showTrajectory ? [formToRule(form, true)] : []);
+  const shouldShowPath = (showTrajectory || activeRules.length > 0) && totalH > 0;
+  if (shouldShowPath && previewRules.length > 0) {
+    const samples = Math.min(120, Math.max(24, params.layerCount));
+    const pts = new Float32Array((samples + 1) * 3);
+    let hasDisplacement = false;
+    for (let i = 0; i <= samples; i++) {
+      const z = (totalH * i) / samples;
+      const tr = evaluateContinuousTransform(z, totalH, previewRules, carry, params.layerCount);
+      pts[i * 3] = tr.ox;
+      pts[i * 3 + 1] = tr.oy;
+      pts[i * 3 + 2] = z;
+      if (Math.abs(tr.ox) > 0.05 || Math.abs(tr.oy) > 0.05) hasDisplacement = true;
+    }
+    const pivot: [number, number] | null =
+      showTrajectory && (Math.abs(form.cxCm) > 1e-4 || Math.abs(form.cyCm) > 1e-4)
+        ? [cmToMm(form.cxCm), cmToMm(form.cyCm)]
+        : null;
+    viewport?.setTrajectory(hasDisplacement ? pts : null, pivot, totalH);
+  } else {
+    viewport?.setTrajectory(null, null, 0);
+  }
 }
 
 // ---------- view settings ----------
@@ -244,6 +458,7 @@ const applyLoaded = (
         form: { ...DEFAULT_FORM, start: 1, end: get().params.layerCount },
       }
     : {};
+  if (resetDeform) clearHistory();
   set({
     info,
     modelSummary: summary,
@@ -252,11 +467,14 @@ const applyLoaded = (
     sliceTriangles: 0,
     sliceMs: null,
     dims: null,
+    printMetrics: null,
+    stepOverhangDeg: 0,
+    stepOverhangLayers: 0,
     unitHint: resetScale ? needsUnitHint(info.bbox.min, info.bbox.max) : false,
     ...basePatch,
     ...deformPatch,
   });
-  viewport?.setLayers([]); viewport?.setAxes(null);
+  viewport?.setLayers([]); viewport?.setAxes(null); viewport?.setTrajectory(null, null, 0);
 };
 async function afterLoad(r: Awaited<ReturnType<GeometryClient["load"]>>, promptSimplify = false) {
   if (r.type === "ERROR") { fail("讀取失敗", Object.assign(new Error(r.message), { stack: r.stack })); return; }
@@ -273,13 +491,26 @@ async function afterLoad(r: Awaited<ReturnType<GeometryClient["load"]>>, promptS
 
 // ---------- simplify dialog ----------
 export const getSimplifyBase = () => simplifyBase;
+export function reopenSimplify() {
+  const s = get();
+  if (!s.info || s.busy || s.picking) return;
+  const copy = client.getCopy();
+  if (!copy) return;
+  simplifyBase = { positions: copy.positions, indices: copy.indices };
+  set({ simplify: { faces: s.info.faceCount, fileName: s.info.fileName, reopened: true } });
+}
 export async function previewSimplify(ratio: number) {
   const r = await client.simplifyPreview(ratio);
   if (r.type !== "PREVIEW") throw new Error(r.type === "ERROR" ? r.message : "預覽失敗");
   return r;
 }
 export function cancelSimplify() {
+  const wasReopened = get().simplify?.reopened === true;
   simplifyBase = null;
+  if (wasReopened) {
+    set({ simplify: null });
+    return;
+  }
   set({
     simplify: null,
     info: null,
@@ -292,7 +523,7 @@ export function cancelSimplify() {
     baseSizeMm: null,
     unitHint: false,
   });
-  viewport?.setLayers([]); viewport?.setAxes(null);
+  viewport?.setLayers([]); viewport?.setAxes(null); viewport?.setTrajectory(null, null, 0);
 }
 export async function finishSimplify(ratio: number) {
   set({ simplify: null }); simplifyBase = null;
@@ -431,7 +662,17 @@ export async function runSlice(resetCamera = true) {
       statusText = `已完成 ${ok}/${N} 層${failed ? `（失敗 ${failed} 層）` : ""}${best ? `（盡力路徑 ${best} 層）` : ""} · 層高 ${r.sliceH.toFixed(2)} mm · ${tris.toLocaleString()} 面${msNote}`;
     }
 
-    set({ slots: r.slots, sliceH: r.sliceH, sliceTriangles: tris, sliceMs: r.sliceMs ?? null, busy: false, progress: null, status: statusText });
+    set({
+      slots: r.slots,
+      sliceH: r.sliceH,
+      totalH: r.totalH,
+      sliceTriangles: tris,
+      sliceMs: r.sliceMs ?? null,
+      printMetrics: r.printMetrics ?? get().printMetrics,
+      busy: false,
+      progress: null,
+      status: statusText,
+    });
     followSliceCount(N, N);
     recompute();
     if (resetCamera) viewport?.resetView();

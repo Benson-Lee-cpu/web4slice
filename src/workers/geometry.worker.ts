@@ -10,7 +10,7 @@ import { rotationAligningToMinusZ } from "../core/rotation";
 import { sliceModel, type SliceResult } from "./slice";
 import { buildLosslessMergedExport } from "./exportOpt";
 import { getRustCore } from "./rustCore";
-import type { MeshInfo, Req, Res } from "./protocol";
+import type { MeshInfo, PrintMetrics, Req, Res } from "./protocol";
 
 type Man = InstanceType<ManifoldToplevel["Manifold"]>;
 let wasmP: Promise<ManifoldToplevel> | null = null;
@@ -165,6 +165,38 @@ async function onSimplify(msg: Extract<Req, { type: "SIMPLIFY_PREVIEW" | "SIMPLI
   }
 }
 
+function computePrintMetrics(m: Mesh): PrintMetrics {
+  const p = m.positions, idx = m.indices;
+  let nonBedArea = 0, overhangArea = 0, bedContactMm2 = 0, minZ = Infinity;
+  const COS45 = 0.70710678;
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t]! * 3, b = idx[t + 1]! * 3, c = idx[t + 2]! * 3;
+    const ax = p[a]!, ay = p[a + 1]!, az = p[a + 2]!;
+    const bx = p[b]!, by = p[b + 1]!, bz = p[b + 2]!;
+    const cx = p[c]!, cy = p[c + 1]!, cz = p[c + 2]!;
+    const zLo = Math.min(az, bz, cz);
+    if (zLo < minZ) minZ = zLo;
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = cx - ax, vy = cy - ay, vz = cz - az;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len <= 1e-12) continue;
+    const area = len * 0.5;
+    const nnz = nz / len;
+    if (Math.max(az, bz, cz) <= 0.25 && nnz < -0.5) {
+      bedContactMm2 += area;
+    } else {
+      nonBedArea += area;
+      if (nnz < -COS45) overhangArea += area;
+    }
+  }
+  return {
+    meshOverhangPct: nonBedArea > 1e-6 ? Math.round((overhangArea / nonBedArea) * 1000) / 10 : 0,
+    bedContactMm2: Math.round(bedContactMm2 * 10) / 10,
+    minZMm: Number.isFinite(minZ) ? Math.round(minZ * 100) / 100 : 0,
+  };
+}
+
 async function onSlice(msg: Extract<Req, { type: "SLICE" }>) {
   const [wasm, rust] = await Promise.all([getWasm(), getRustCore().catch(() => null)]);
   if (!mesh) throw new Error("尚未載入模型");
@@ -190,7 +222,14 @@ async function onSlice(msg: Extract<Req, { type: "SLICE" }>) {
   r.geoms.forEach(g => { if (g) tr.push(g.positions.buffer, g.normals.buffer); });
   r.slots.forEach(s => tr.push(s.hullXY.buffer));
   const rawTriangles = r.meshes.reduce((a, m) => a + (m ? m.indices.length / 3 : 0), 0);
-  post({ type: "LAYERS", jobId: msg.jobId, lo: r.lo, slots: r.slots, layers: r.geoms, totalH: r.totalH, sliceH: r.sliceH, rawTriangles, sliceMs }, tr);
+  // Compute fast surface overhang & bed contact on warped exterior (warp) or base exterior (solid3d/25d, range lo===0)
+  let printMetrics: PrintMetrics | undefined;
+  if (msg.params.engine === "warp" && r.meshes[0]) {
+    printMetrics = computePrintMetrics(r.meshes[0]);
+  } else if (r.lo === 0) {
+    printMetrics = computePrintMetrics(mesh);
+  }
+  post({ type: "LAYERS", jobId: msg.jobId, lo: r.lo, slots: r.slots, layers: r.geoms, totalH: r.totalH, sliceH: r.sliceH, rawTriangles, sliceMs, printMetrics }, tr);
 }
 
 async function onExport(msg: Extract<Req, { type: "EXPORT" }>) {

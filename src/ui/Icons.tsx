@@ -236,6 +236,50 @@ export const PanelCollapseIcon = (p: IconProps) => (
   </svg>
 );
 
+export const UndoIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M4.25 5.5H2V3.25" />
+    <path d="M2.5 5.5A5.5 5.5 0 1 1 3.75 11.75" />
+  </svg>
+);
+
+export const RedoIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M11.75 5.5H14V3.25" />
+    <path d="M13.5 5.5A5.5 5.5 0 1 0 12.25 11.75" />
+  </svg>
+);
+
+export const EyeIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M1.75 8C3 5.25 5.25 3.75 8 3.75C10.75 3.75 13 5.25 14.25 8C13 10.75 10.75 12.25 8 12.25C5.25 12.25 3 10.75 1.75 8Z" />
+    <circle cx="8" cy="8" r="1.75" />
+  </svg>
+);
+
+export const EyeOffIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M2.25 2.25L13.75 13.75" />
+    <path d="M6.5 4C7 3.85 7.5 3.75 8 3.75C10.75 3.75 13 5.25 14.25 8C13.75 9.1 13 10 12.1 10.7" />
+    <path d="M9.6 11.95C9.1 12.15 8.55 12.25 8 12.25C5.25 12.25 3 10.75 1.75 8C2.35 6.65 3.25 5.6 4.35 4.85" />
+  </svg>
+);
+
+export const LockIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="7.25" width="9" height="6.25" rx="1.5" />
+    <path d="M5.5 7.25V5.25C5.5 3.85 6.6 2.75 8 2.75C9.4 2.75 10.5 3.85 10.5 5.25V7.25" />
+  </svg>
+);
+
+export const MeshReduceIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M8 2.25L13.5 5.4V10.6L8 13.75L2.5 10.6V5.4L8 2.25Z" />
+    <path d="M2.5 5.4L13.5 10.6" opacity="0.55" />
+    <path d="M8 2.25V13.75" opacity="0.55" />
+  </svg>
+);
+
 /** Bespoke geometric orthographic silhouette icons for built-in demo models (28x28) */
 export const CylHemiSilhouette = (p: IconProps) => (
   <svg width={28} height={28} viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...p}>

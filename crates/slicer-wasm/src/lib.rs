@@ -194,6 +194,7 @@ mod tests {
             spiral_dth_deg: 5.0,
             keep_orientation: true,
             self_dth_deg: 0.0,
+            enabled: true,
         }]
     }
 

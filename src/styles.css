@@ -49,7 +49,7 @@
   box-sizing: border-box;
 }
 
-/* Hard 100dvh x 100vw viewport lock — ZERO page-level scrolling */
+/* Hard 100dvh x 100vw viewport lock — ZERO page-level scrolling or stuck pinch zoom */
 html,
 body,
 #root {
@@ -58,6 +58,9 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
   background: var(--bg-stage);
   color: var(--text-1);
   font-family: var(--font-sans);
@@ -353,6 +356,8 @@ button:disabled {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   padding: 12px 14px;
 }
 
@@ -495,6 +500,209 @@ button:disabled {
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+  flex: 1;
+}
+
+.format-size {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-3);
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.card-btn-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.unit-conv-note {
+  font-size: 11px;
+  color: var(--ok);
+  padding-top: 4px;
+}
+
+/* Inline zero-radius spiral warning & rule feedback */
+.inline-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  border: 1px solid rgba(224, 159, 62, 0.35);
+  font-size: 11px;
+  color: var(--text-1);
+  line-height: 1.4;
+}
+
+.btn-hint-fix {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgba(224, 159, 62, 0.55);
+  border-radius: 4px;
+  background: rgba(224, 159, 62, 0.2);
+  color: var(--text-1);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.btn-hint-fix:hover {
+  background: rgba(224, 159, 62, 0.32);
+}
+
+.rule-feedback {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  border: 1px solid rgba(224, 159, 62, 0.35);
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.rule-feedback svg {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+}
+
+/* Upgraded Rule Cards (toggle + edit + delete) */
+.rule-card {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-card);
+  transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
+}
+
+.rule-card.is-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.rule-card.is-disabled {
+  opacity: 0.52;
+}
+
+.rule-toggle-btn,
+.rule-del-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+}
+
+.rule-toggle-btn:hover {
+  background: var(--bg-raised);
+  color: var(--text-1);
+}
+
+.rule-del-btn:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.rule-main-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 4px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.rule-card.is-selected .rule-main-btn {
+  color: var(--text-1);
+}
+
+/* Print Quick Audit Card (Step 4) */
+.print-check-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.print-check-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.muted-sm {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.print-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.print-check-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.chk-lbl { color: var(--text-2); }
+.chk-val { font-weight: 500; }
+.chk-val.ok { color: var(--ok); }
+.chk-val.warn { color: var(--warn); }
+.chk-val.danger { color: var(--danger); }
+
+.merge-note {
+  font-size: 11px;
+  color: var(--text-3);
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.size-lock-ico {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.size-lock-ico svg {
+  width: 13px;
+  height: 13px;
 }
 
 .engine-name,
@@ -1102,6 +1310,11 @@ button:disabled {
   width: 100%;
   overflow: hidden;
   background: var(--bg-stage);
+  touch-action: none;
+}
+
+.viewport canvas {
+  touch-action: none;
 }
 
 .viewport.is-drag::after {
@@ -1916,32 +2129,46 @@ kbd {
 
 .simp-summary strong { color: var(--text-1); }
 
-/* ---------- Mobile Responsive (<= 900px, Zero Outer Page Scroll at 375x812!) ---------- */
+/* ---------- Mobile Responsive (<= 900px: Exact 50/50 Split + Strict Zoom Lock!) ---------- */
 @media (max-width: 900px) {
   .studio-shell {
     flex-direction: column-reverse;
+    height: 100dvh;
+    overflow: hidden;
   }
 
+  /* Top 50% — 3D Showcase (ONLY region where pinch-to-zoom is allowed!) */
   .stage-slot {
-    flex: 0 0 42dvh;
-    height: 42dvh;
-    min-height: 260px;
+    flex: 0 0 50dvh;
+    height: 50dvh;
+    min-height: 50dvh;
+    max-height: 50dvh;
     border-bottom: 1px solid var(--border);
   }
 
+  /* Bottom 50% — Controls Dock (strictly locked against page pinch-zoom) */
   .left-dock,
   .left-dock.is-collapsed {
-    flex: 1 1 0;
+    flex: 0 0 50dvh;
     width: 100%;
-    height: auto;
-    min-height: 0;
-    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    height: 50dvh;
+    min-height: 50dvh;
+    max-height: 50dvh;
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
     border-right: none;
     gap: 6px;
+    touch-action: manipulation;
+  }
+
+  /* Prevent iOS Safari input focus auto-zoom bug (>= 16px on inputs/selects) */
+  .slider-num,
+  .size-num,
+  .select-input {
+    font-size: 16px;
   }
 
   .dock-brand {
-    height: 40px;
+    height: 38px;
     padding: 0 10px;
   }
 
@@ -1956,30 +2183,34 @@ kbd {
     flex: 0 0 auto;
     width: 100%;
     flex-direction: row;
-    padding: 4px;
+    padding: 3px;
     gap: 4px;
   }
 
   .rail-btn {
     flex: 1;
     width: auto;
-    height: 38px;
+    height: 36px;
     flex-direction: row;
-    gap: 6px;
+    gap: 5px;
   }
 
   .rail-ico svg { width: 15px; height: 15px; }
 
   .drawer-head { display: none; }
 
-  .drawer-foot {
+  .drawer-content {
     padding: 8px 10px;
+  }
+
+  .drawer-foot {
+    padding: 6px 10px;
   }
 
   .size-statusbar {
     height: auto;
-    padding: 6px 10px;
-    gap: 6px;
+    padding: 4px 10px;
+    gap: 4px;
     flex-wrap: wrap;
   }
 
@@ -1990,21 +2221,26 @@ kbd {
 
   .size-bar-controls {
     width: 100%;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: space-between;
     gap: 6px;
   }
 
   .size-slider-wrap {
-    flex: 1 1 100%;
+    flex: 1 1 70px;
+    min-width: 60px;
     max-width: none;
   }
 
+  .size-presets {
+    display: none;
+  }
+
   .stage-telemetry {
-    top: 10px;
-    left: 10px;
-    max-width: calc(100% - 134px);
-    padding: 5px 8px;
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 130px);
+    padding: 4px 8px;
   }
 
   .tele-dims,
@@ -2013,20 +2249,49 @@ kbd {
     display: none;
   }
 
-  .cam-bar { top: 10px; right: 10px; }
+  .cam-bar { top: 8px; right: 8px; }
 
   .studio-dock-wrap {
-    bottom: 8px;
-    max-width: calc(100% - 16px);
+    bottom: 6px;
+    max-width: calc(100% - 12px);
   }
 
   .studio-dock {
     max-width: 100%;
-    overflow-x: auto;
+    gap: 2px;
+    padding: 3px;
+    overflow: hidden;
   }
 
-  .dock-btn { padding: 0 8px; }
-  .dock-export-btn { padding: 0 10px; }
+  .dock-divider {
+    margin: 0 2px;
+  }
+
+  .dock-btn {
+    padding: 0 7px;
+    height: 28px;
+    font-size: 11px;
+  }
+
+  .dock-btn.icon-text {
+    width: 28px;
+    padding: 0;
+  }
+
+  .dock-btn.icon-text span {
+    display: none;
+  }
+
+  .dock-export-btn {
+    padding: 0 9px;
+    height: 28px;
+    font-size: 11px;
+    gap: 5px;
+  }
+
+  .header-actions button[aria-label="收合參數面板"] {
+    display: none;
+  }
 
   .help-main { flex-direction: column; }
   .help-nav {

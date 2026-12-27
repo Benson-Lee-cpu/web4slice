@@ -128,7 +128,18 @@ export class GeometryClient {
       if ((p.sliceMs ?? 0) > maxMs) maxMs = p.sliceMs ?? 0;
     }
     this.lastRawTriangles = rawTriangles;
-    return { type: "LAYERS", jobId: 0, lo: 0, slots, layers, totalH: parts[0]!.totalH, sliceH: parts[0]!.sliceH, rawTriangles, sliceMs: maxMs };
+    return {
+      type: "LAYERS",
+      jobId: 0,
+      lo: 0,
+      slots,
+      layers,
+      totalH: parts[0]!.totalH,
+      sliceH: parts[0]!.sliceH,
+      rawTriangles,
+      sliceMs: maxMs,
+      printMetrics: parts[0]!.printMetrics,
+    };
   }
 
   /**

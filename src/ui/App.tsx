@@ -12,15 +12,19 @@ import {
   CubeIcon,
   CylHemiSilhouette,
   DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileMeshIcon,
   FrustumSilhouette,
   HelpIcon,
   LayersIcon,
+  MeshReduceIcon,
   MoveAxesIcon,
   PaletteIcon,
   PanelCollapseIcon,
   PlusIcon,
   RangeBracketIcon,
+  RedoIcon,
   RefreshIcon,
   ResetViewIcon,
   RotateLeftIcon,
@@ -31,6 +35,7 @@ import {
   SpiralIcon,
   TargetIcon,
   TrashIcon,
+  UndoIcon,
   UploadIcon,
   WireframeIcon,
 } from "./Icons";
@@ -39,9 +44,13 @@ import {
   attachViewport,
   setForm,
   addRule,
-  removeRule,
+  removeRuleAt,
+  toggleRuleEnabled,
   selectRule,
   setCarry,
+  setShowTrajectory,
+  undo,
+  redo,
   setParams,
   setExportFormat,
   setExportOptimize,
@@ -52,6 +61,7 @@ import {
   exportStl,
   loadFile,
   loadDemo,
+  reopenSimplify,
   dismissError,
   dismissNotice,
   fmt1,
@@ -107,6 +117,28 @@ const FORMAT_OPTIONS: { id: ExportFormat; label: string; desc: string }[] = [
 ];
 
 const LAYER_PRESETS = [10, 50, 100, 300, 1000] as const;
+
+const UNIT_LABELS: Record<string, string> = {
+  micron: "微米",
+  millimeter: "公釐",
+  centimeter: "公分",
+  inch: "英吋",
+  foot: "英尺",
+  meter: "公尺",
+};
+
+function fmtBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function estimateFormatSize(fmt: ExportFormat, tris: number): string {
+  if (tris <= 0) return "";
+  if (fmt === "stl") return fmtBytes(84 + tris * 50);
+  if (fmt === "3mf") return `約 ${fmtBytes(Math.max(1024, Math.round(tris * 10)))}`;
+  return `約 ${fmtBytes(Math.max(512, Math.round(tris * 32)))}`;
+}
 
 function ColorSwatch({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -169,6 +201,12 @@ function StudioDrawer({
         </div>
         {!collapsed && (
           <div className="header-actions">
+            <button type="button" className="icon-btn" disabled={!s.canUndo} onClick={() => undo()} title="復原 (Cmd/Ctrl + Z)" aria-label="復原上一步">
+              <UndoIcon />
+            </button>
+            <button type="button" className="icon-btn" disabled={!s.canRedo} onClick={() => redo()} title="重做 (Cmd/Ctrl + Shift + Z)" aria-label="重做">
+              <RedoIcon />
+            </button>
             <button type="button" className="icon-btn" onClick={onRequestReload} title="重新整理並恢復初始值" aria-label="重設並恢復初始值">
               <RefreshIcon />
             </button>
@@ -187,7 +225,7 @@ function StudioDrawer({
         <nav className="step-rail" aria-label="工作流程步驟">
           {STEPS.map(st => {
             const active = st.id === step && !collapsed;
-            const badgeCount = st.id === "deform" && s.rules.length > 0 ? s.rules.length : 0;
+            const badgeCount = st.id === "deform" ? s.rules.filter(r => r.enabled !== false).length : 0;
             return (
               <button
                 key={st.id}
@@ -303,23 +341,40 @@ function StudioDrawer({
                         </div>
                       </dl>
                       <div className="model-card-actions">
-                        <button
-                          type="button"
-                          className={"btn-subtle icon-text" + (s.picking ? " is-active" : "")}
-                          disabled={s.busy}
-                          onClick={() => togglePick()}
-                        >
-                          <TargetIcon />
-                          <span>{s.picking ? "取消貼地" : "底面貼地對齊"}</span>
-                        </button>
+                        <div className="card-btn-row">
+                          <button
+                            type="button"
+                            className={"btn-subtle icon-text" + (s.picking ? " is-active" : "")}
+                            disabled={s.busy}
+                            onClick={() => togglePick()}
+                          >
+                            <TargetIcon />
+                            <span>{s.picking ? "取消貼地" : "底面貼地"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-subtle icon-text"
+                            disabled={s.busy || s.picking || s.info.faceCount < 12}
+                            onClick={() => reopenSimplify()}
+                            title="開啟減面拉桿調整模型三角形數量"
+                          >
+                            <MeshReduceIcon />
+                            <span>調整減面</span>
+                          </button>
+                        </div>
                         <span className="status-note num">
                           {s.params.engine === "warp"
                             ? `平滑流形${s.sliceMs !== null ? ` · ${s.sliceMs} ms` : ""}`
                             : s.sliceH > 0
-                              ? `層高 ${s.sliceH.toFixed(2)} mm · ${s.slots.length} 層`
+                              ? `層高 ${s.sliceH.toFixed(2)} mm`
                               : ""}
                         </span>
                       </div>
+                      {s.info.detectedUnit && s.info.detectedUnit !== "millimeter" && (
+                        <div className="unit-conv-note">
+                          已依檔案單位（{UNIT_LABELS[s.info.detectedUnit] ?? s.info.detectedUnit}）自動換算為 mm
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="empty-box">
@@ -538,6 +593,14 @@ function StudioDrawer({
                         unit="°"
                         onChange={v => setForm({ meshDth: v })}
                       />
+                      {Math.abs(f.dth) > 1e-6 && f.cxCm === 0 && f.cyCm === 0 && f.keepOri && (
+                        <div className="inline-hint" role="status">
+                          <span>中心 (0, 0) 且僅平移時螺旋半徑為 0，不會產生偏移。</span>
+                          <button type="button" className="btn-hint-fix" onClick={() => setForm({ cyCm: 2 })}>
+                            設中心 Y = 2 cm
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="compact-card">
@@ -581,101 +644,160 @@ function StudioDrawer({
                     </label>
                   </div>
 
-                  <div className="rule-actions">
-                    <button type="button" className="btn-secondary icon-text" onClick={addRule}>
-                      <PlusIcon />
-                      <span>新增規則</span>
-                    </button>
-                    <button type="button" className="btn-danger-ghost icon-text" onClick={removeRule} disabled={s.selected < 0}>
-                      <TrashIcon />
-                      <span>刪除規則</span>
-                    </button>
-                  </div>
+                  <button type="button" className="btn-secondary full icon-text" onClick={addRule}>
+                    <PlusIcon />
+                    <span>新增規則</span>
+                  </button>
+
+                  {s.ruleFeedback && (
+                    <div className="rule-feedback" role="status">
+                      <AlertIcon />
+                      <span>{s.ruleFeedback}</span>
+                    </div>
+                  )}
 
                   {s.rules.length > 0 ? (
                     <ul className="rule-list" aria-label="已套用的變形規則">
-                      {s.rules.map((r, i) => (
-                        <li key={i}>
-                          <button
-                            type="button"
-                            className={"rule-item" + (i === s.selected ? " is-selected" : "")}
-                            onClick={() => selectRule(i)}
-                          >
-                            {formatRule(r)}
-                          </button>
-                        </li>
-                      ))}
+                      {s.rules.map((r, i) => {
+                        const on = r.enabled !== false;
+                        return (
+                          <li key={i} className={"rule-card" + (i === s.selected ? " is-selected" : "") + (!on ? " is-disabled" : "")}>
+                            <button
+                              type="button"
+                              className="rule-toggle-btn"
+                              aria-label={on ? `停用第 ${i + 1} 條規則` : `啟用第 ${i + 1} 條規則`}
+                              title={on ? "停用此規則" : "啟用此規則"}
+                              onClick={() => toggleRuleEnabled(i)}
+                            >
+                              {on ? <EyeIcon /> : <EyeOffIcon />}
+                            </button>
+                            <button
+                              type="button"
+                              className="rule-main-btn"
+                              onClick={() => selectRule(i)}
+                            >
+                              {formatRule(r)}
+                            </button>
+                            <button
+                              type="button"
+                              className="rule-del-btn"
+                              aria-label={`刪除第 ${i + 1} 條規則`}
+                              title="刪除此規則"
+                              onClick={() => removeRuleAt(i)}
+                            >
+                              <TrashIcon />
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : (
-                    <div className="empty-box compact">尚未新增規則，調整數值後按「新增規則」套用。</div>
+                    <div className="empty-box compact">尚未新增規則，調整滑桿後按「新增規則」套用。</div>
                   )}
                 </div>
               )}
 
               {/* STEP 4: EXPORT */}
-              {step === "export" && (
-                <div className="step-pane">
-                  <div className="format-list" role="radiogroup" aria-label="匯出檔案格式">
-                    {FORMAT_OPTIONS.map(opt => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={s.exportFormat === opt.id}
-                        className={"format-card" + (s.exportFormat === opt.id ? " is-on" : "")}
-                        onClick={() => setExportFormat(opt.id)}
-                      >
-                        <span className="format-ico"><FileMeshIcon /></span>
-                        <span className="format-copy">
-                          <span className="format-name">{opt.label}</span>
-                          <span className="format-desc">{opt.desc}</span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {s.params.engine === "solid3d" && (
-                    <label className="toggle-row compact">
-                      <input
-                        type="checkbox"
-                        checked={s.exportOptimize === "merge_unchanged"}
-                        onChange={e => setExportOptimize((e.target.checked ? "merge_unchanged" : "none") as ExportOptimizeMode)}
-                      />
-                      <span className="toggle-box" aria-hidden="true" />
-                      <span>無損合併未變形區段（減少多餘切面）</span>
-                    </label>
-                  )}
-
-                  {s.info ? (
-                    <div className="model-card">
-                      <dl className="metrics-grid">
-                        <div>
-                          <dt>原始 / 形變後面數</dt>
-                          <dd className="num">
-                            {s.info.faceCount.toLocaleString()} → {(s.sliceTriangles || s.info.faceCount).toLocaleString()}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>成品尺寸 (mm)</dt>
-                          <dd className="num">{s.dims ? fmt1(s.dims.size) : orig ? fmt1(orig) : "—"}</dd>
-                        </div>
-                      </dl>
+              {step === "export" && (() => {
+                const activeTris = s.sliceTriangles || s.info?.faceCount || 0;
+                const pm = s.printMetrics;
+                const overhangLevel =
+                  !pm ? "ok"
+                    : pm.meshOverhangPct > 20 || s.stepOverhangLayers > Math.max(2, s.slots.length * 0.15) ? "danger"
+                      : pm.meshOverhangPct > 5 || s.stepOverhangLayers > 0 ? "warn"
+                        : "ok";
+                const bedLevel = !pm ? "ok" : pm.bedContactMm2 >= 25 ? "ok" : pm.bedContactMm2 > 0 ? "warn" : "danger";
+                return (
+                  <div className="step-pane">
+                    <div className="format-list" role="radiogroup" aria-label="匯出檔案格式">
+                      {FORMAT_OPTIONS.map(opt => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={s.exportFormat === opt.id}
+                          className={"format-card" + (s.exportFormat === opt.id ? " is-on" : "")}
+                          onClick={() => setExportFormat(opt.id)}
+                        >
+                          <span className="format-ico"><FileMeshIcon /></span>
+                          <span className="format-copy">
+                            <span className="format-name">{opt.label}</span>
+                            <span className="format-desc">{opt.desc}</span>
+                          </span>
+                          {activeTris > 0 && (
+                            <span className="format-size num">{estimateFormatSize(opt.id, activeTris)}</span>
+                          )}
+                        </button>
+                      ))}
                     </div>
-                  ) : (
-                    <div className="empty-box">請先在「模型」步驟載入 3D 模型後再匯出。</div>
-                  )}
 
-                  <button
-                    type="button"
-                    className="btn-primary full icon-text"
-                    disabled={s.busy || s.picking || !s.slots.length}
-                    onClick={() => exportStl()}
-                  >
-                    <DownloadIcon />
-                    <span>{exportLabel}</span>
-                  </button>
-                </div>
-              )}
+                    {s.params.engine === "solid3d" && (
+                      <div className="merge-opt-wrap">
+                        <label className="toggle-row compact">
+                          <input
+                            type="checkbox"
+                            checked={s.exportOptimize === "merge_unchanged"}
+                            onChange={e => setExportOptimize((e.target.checked ? "merge_unchanged" : "none") as ExportOptimizeMode)}
+                          />
+                          <span className="toggle-box" aria-hidden="true" />
+                          <span>無損合併未變形區段（減少多餘切面）</span>
+                        </label>
+                      </div>
+                    )}
+
+                    {s.info ? (
+                      <div className="print-check-card" aria-label="列印快速檢核">
+                        <div className="print-check-head">
+                          <span>列印快速檢核</span>
+                          <span className="num muted-sm">
+                            {s.info.faceCount.toLocaleString()} → {activeTris.toLocaleString()} 面
+                          </span>
+                        </div>
+                        <ul className="print-check-list">
+                          <li>
+                            <span className="chk-lbl">網格水密</span>
+                            <span className={"chk-val " + (s.info.isManifold ? "ok" : "warn")}>
+                              {s.info.isManifold ? "水密流形" : `開放邊 ${s.info.openEdges} · 非流形 ${s.info.nonManifoldEdges}`}
+                            </span>
+                          </li>
+                          {pm && (
+                            <>
+                              <li>
+                                <span className="chk-lbl">懸垂風險 (&gt;45°)</span>
+                                <span className={"chk-val num " + overhangLevel}>
+                                  表面 {pm.meshOverhangPct}%
+                                  {s.stepOverhangLayers > 0 ? ` · 階梯 ${s.stepOverhangDeg}°` : ""}
+                                </span>
+                              </li>
+                              <li>
+                                <span className="chk-lbl">底板接觸</span>
+                                <span className={"chk-val num " + bedLevel}>
+                                  {pm.bedContactMm2 > 0 ? `${pm.bedContactMm2.toFixed(0)} mm²` : "未貼底"}
+                                </span>
+                              </li>
+                            </>
+                          )}
+                        </ul>
+                        {s.params.engine === "solid3d" && s.exportOptimize === "merge_unchanged" && (
+                          <div className="merge-note">已啟用無損合併，實際匯出面數會依未變形區段再縮減。</div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="empty-box">請先在「模型」步驟載入 3D 模型後再匯出。</div>
+                    )}
+
+                    <button
+                      type="button"
+                      className="btn-primary full icon-text"
+                      disabled={s.busy || s.picking || !s.slots.length}
+                      onClick={() => exportStl()}
+                    >
+                      <DownloadIcon />
+                      <span>{exportLabel}</span>
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Sticky Step Navigation Footer (Intertwin-style prev / next) */}
@@ -759,6 +881,32 @@ export function App() {
     document.body.classList.toggle("busy-cursor", s.busy);
   }, [s.busy]);
 
+  // Show 3D deformation center trajectory & spiral pivot whenever user is in Deform step
+  useEffect(() => {
+    setShowTrajectory(step === "deform");
+  }, [step]);
+
+  // Lock mobile browser page pinch-zoom / gesture-zoom everywhere OUTSIDE the 3D showcase viewport
+  useEffect(() => {
+    const preventGesture = (e: Event) => {
+      if (host.current && e.target instanceof Node && host.current.contains(e.target)) return;
+      e.preventDefault();
+    };
+    const preventMultiTouchOutsideStage = (e: TouchEvent) => {
+      if (e.touches.length <= 1) return;
+      if (host.current && e.target instanceof Node && host.current.contains(e.target)) return;
+      e.preventDefault();
+    };
+    document.addEventListener("gesturestart", preventGesture, { passive: false });
+    document.addEventListener("gesturechange", preventGesture, { passive: false });
+    document.addEventListener("touchmove", preventMultiTouchOutsideStage, { passive: false });
+    return () => {
+      document.removeEventListener("gesturestart", preventGesture);
+      document.removeEventListener("gesturechange", preventGesture);
+      document.removeEventListener("touchmove", preventMultiTouchOutsideStage);
+    };
+  }, []);
+
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (allowUnloadRef.current) return;
@@ -770,7 +918,23 @@ export function App() {
         setReloadWarn(false);
         return;
       }
-      const isReloadKey = e.key === "F5" || ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "r");
+      const mod = e.metaKey || e.ctrlKey;
+      // Undo / Redo shortcuts (skip when typing inside text inputs)
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (mod && !e.altKey && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey) {
+          e.preventDefault();
+          undo();
+          return;
+        }
+        if ((k === "z" && e.shiftKey) || k === "y") {
+          e.preventDefault();
+          redo();
+          return;
+        }
+      }
+      const isReloadKey = e.key === "F5" || (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "r");
       if (!isReloadKey) return;
       e.preventDefault();
       setReloadWarn(true);

@@ -6,6 +6,8 @@ use crate::mesh::{pair_coplanar_quads, FacePoly, TriMesh};
 /// while guaranteeing output always stays strictly under 750,000 triangles.
 pub const MAX_WARP_TRIS: usize = 750_000;
 
+fn default_true() -> bool { true }
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct WarpRule {
     pub start: f64,
@@ -24,6 +26,8 @@ pub struct WarpRule {
     pub keep_orientation: bool,
     #[serde(rename = "selfDthDeg")]
     pub self_dth_deg: f64,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -47,6 +51,7 @@ pub fn eval_continuous(z: f64, total_h: f64, rules: &[WarpRule], carry: bool, nu
     let mut oy = 0.0;
     let mut ang = 0.0;
     for r in rules {
+        if !r.enabled { continue; }
         let s = r.start.min(r.end);
         let e = r.start.max(r.end);
         let u0 = s - 1.0;
@@ -95,6 +100,7 @@ fn plan_warp_z_planes_split(total_h: f64, rules: &[WarpRule], carry: bool, num_l
     let mut smooth: Vec<f64> = Vec::new();
 
     for r in rules {
+        if !r.enabled { continue; }
         let s = r.start.min(r.end);
         let e = r.start.max(r.end);
         let z0 = ((s - 1.0) * sh).clamp(0.0, total_h);

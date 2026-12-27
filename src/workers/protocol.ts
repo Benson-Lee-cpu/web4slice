@@ -25,6 +25,15 @@ export interface LayerSlot {
 }
 export interface LayerGeom { positions: Float32Array; normals: Float32Array; } // non-indexed triangle soup
 
+export interface PrintMetrics {
+  /** Percentage (0..100) of non-bed surface area with overhang angle > 45 deg */
+  meshOverhangPct: number;
+  /** Area in mm^2 touching build plate (z <= 0.25mm, downward facing) */
+  bedContactMm2: number;
+  /** Lowest vertex Z coordinate (mm) */
+  minZMm: number;
+}
+
 export type LoadSource =
   | { kind: "file"; buffer: ArrayBuffer; ext: string; fileName: string }
   | { kind: "mesh"; positions: Float32Array; indices: Uint32Array; fileName: string };
@@ -65,6 +74,7 @@ export type Res =
       sliceH: number;
       rawTriangles?: number;
       sliceMs?: number;
+      printMetrics?: PrintMetrics;
     }
   | {
       type: "EXPORTED";
