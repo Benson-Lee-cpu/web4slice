@@ -1,0 +1,223 @@
+import Module from "manifold-3d";
+import type { ManifoldToplevel } from "manifold-3d";
+import wasmUrl from "manifold-3d/manifold.wasm?url";
+import { parseModel } from "../io/parsers";
+import { collectTransformedMesh, writeMeshByFormat } from "../io/exporters";
+import { bboxOf, edgeStats, type Mesh } from "./clean";
+import { prepareModel } from "./model";
+import { simplifyMesh } from "./simplify";
+import { rotationAligningToMinusZ } from "../core/rotation";
+import { sliceModel, type SliceResult } from "./slice";
+import { buildLosslessMergedExport } from "./exportOpt";
+import { getRustCore } from "./rustCore";
+import type { MeshInfo, Req, Res } from "./protocol";
+
+type Man = InstanceType<ManifoldToplevel["Manifold"]>;
+let wasmP: Promise<ManifoldToplevel> | null = null;
+const getWasm = () => (wasmP ??= Module({ locateFile: () => wasmUrl }).then(w => { w.setup(); return w; }));
+
+let mesh: Mesh | null = null, origMesh: Mesh | null = null, model: Man | null = null, last: SliceResult | null = null;
+const post = (r: Res, tr: Transferable[] = []) => (self as unknown as Worker).postMessage(r, tr);
+
+const IDENTITY = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+let fileName = "";
+async function install(raw: Mesh, name: string, unit: string, jobId: number, updateOrigin = true) {
+  const [wasm, rust] = await Promise.all([getWasm(), getRustCore().catch(() => null)]);
+  const cleanedRaw = rust ? rust.weldAndClean(raw) : raw;
+  const prep = prepareModel(wasm, cleanedRaw), m = prep.mesh;
+  model?.delete(); last = null; mesh = m; model = prep.model; fileName = name;
+  if (updateOrigin) {
+    origMesh = { positions: m.positions.slice(), indices: m.indices.slice() };
+  }
+  const info: MeshInfo = {
+    fileName: name,
+    faceCount: m.indices.length / 3,
+    vertexCount: m.positions.length / 3,
+    bbox: bboxOf(m.positions),
+    isManifold: model !== null,
+    openEdges: prep.stats.openEdges,
+    nonManifoldEdges: prep.stats.nonManifoldEdges,
+    detectedUnit: unit,
+  };
+  const pc = m.positions.slice(), ic = m.indices.slice();
+  post({ type: "LOADED", jobId, info, positions: pc, indices: ic }, [pc.buffer, ic.buffer]);
+}
+
+async function onLoad(msg: Extract<Req, { type: "LOAD" }>) {
+  if (msg.src.kind === "file") {
+    const p = parseModel(new Uint8Array(msg.src.buffer), msg.src.ext);
+    await install({ positions: p.positions, indices: p.indices }, msg.src.fileName, p.unit, msg.jobId);
+  } else await install({ positions: msg.src.positions, indices: msg.src.indices }, msg.src.fileName, "millimeter", msg.jobId);
+}
+
+function cur(): Mesh { if (!mesh) throw new Error("尚未載入模型"); return { positions: mesh.positions.slice(), indices: mesh.indices.slice() }; }
+
+async function onRescale(msg: Extract<Req, { type: "RESCALE" }>) {
+  const m = cur(); for (let i = 0; i < m.positions.length; i++) m.positions[i]! *= msg.factor;
+  await install(m, fileName, "millimeter", msg.jobId, true);
+}
+
+async function onSetScale(msg: Extract<Req, { type: "SET_SCALE" }>) {
+  if (!origMesh) throw new Error("尚未載入模型");
+  const s = Math.max(0.05, Math.min(10, msg.scale));
+  const scaled: Mesh = {
+    positions: origMesh.positions.slice(),
+    indices: origMesh.indices.slice(),
+  };
+  if (Math.abs(s - 1) > 1e-6) {
+    for (let i = 0; i < scaled.positions.length; i++) scaled.positions[i]! *= s;
+  }
+  await install(scaled, fileName, "millimeter", msg.jobId, false);
+}
+
+async function onOrient(msg: Extract<Req, { type: "ORIENT" }>) {
+  const m = cur(), R = rotationAligningToMinusZ(msg.normal), p = m.positions;
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i]!, y = p[i + 1]!, z = p[i + 2]!;
+    p[i] = R[0]! * x + R[1]! * y + R[2]! * z;
+    p[i + 1] = R[3]! * x + R[4]! * y + R[5]! * z;
+    p[i + 2] = R[6]! * x + R[7]! * y + R[8]! * z;
+  }
+  await install(m, fileName, "millimeter", msg.jobId);
+}
+
+async function onSimplify(msg: Extract<Req, { type: "SIMPLIFY_PREVIEW" | "SIMPLIFY_APPLY" }>) {
+  const r = await simplifyMesh(cur(), msg.ratio);
+  if (msg.type === "SIMPLIFY_PREVIEW") post({ type: "PREVIEW", jobId: msg.jobId, positions: r.positions, indices: r.indices, faces: r.indices.length / 3 }, [r.positions.buffer, r.indices.buffer]);
+  else await install(r, fileName, "millimeter", msg.jobId);
+}
+
+async function onSlice(msg: Extract<Req, { type: "SLICE" }>) {
+  const [wasm, rust] = await Promise.all([getWasm(), getRustCore().catch(() => null)]);
+  if (!mesh) throw new Error("尚未載入模型");
+  const t0 = performance.now();
+  const totalH = bboxOf(mesh.positions).max[2];
+  const r = sliceModel(
+    wasm,
+    mesh,
+    model,
+    msg.params,
+    totalH,
+    (done, total, stage) => post({ type: "PROGRESS", jobId: msg.jobId, done, total, stage }),
+    msg.range,
+    msg.rules ?? [],
+    msg.carry ?? true,
+    rust
+  );
+  const sliceMs = Math.round(performance.now() - t0);
+  last = r;
+  const tr: Transferable[] = [];
+  r.geoms.forEach(g => { if (g) tr.push(g.positions.buffer, g.normals.buffer); });
+  r.slots.forEach(s => tr.push(s.hullXY.buffer));
+  const rawTriangles = r.meshes.reduce((a, m) => a + (m ? m.indices.length / 3 : 0), 0);
+  post({ type: "LAYERS", jobId: msg.jobId, lo: r.lo, slots: r.slots, layers: r.geoms, totalH: r.totalH, sliceH: r.sliceH, rawTriangles, sliceMs }, tr);
+}
+
+async function onExport(msg: Extract<Req, { type: "EXPORT" }>) {
+  if (!last || !mesh) throw new Error("沒有可匯出的切片");
+  const mode = msg.optimize ?? "none";
+  const format = msg.format ?? "stl";
+  const exportName = msg.fileName ?? fileName ?? "real_slicer_model";
+
+  // Multi-worker assembly helper for 3MF/OBJ
+  if (format === "raw_mesh") {
+    const flat = collectTransformedMesh(last.meshes, msg.matrices, msg.include, last.lo);
+    post(
+      { type: "EXPORTED_MESH", jobId: msg.jobId, positions: flat.positions, indices: flat.indices, triangles: flat.triangles },
+      [flat.positions.buffer, flat.indices.buffer]
+    );
+    return;
+  }
+
+  // Engine 1: Continuous Warp — single smooth cap-free mesh
+  if (msg.params?.engine === "warp") {
+    const warped = last.meshes[0];
+    if (!warped || !warped.indices.length) throw new Error("沒有可匯出的幾何");
+    const st = edgeStats(warped);
+    let buffer: ArrayBuffer;
+    let triangles = warped.indices.length / 3;
+    if (format === "stl") {
+      const rust = await getRustCore().catch(() => null);
+      if (rust) {
+        const bytes = rust.writeStlSingle(warped);
+        buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      } else {
+        const res = writeMeshByFormat("stl", [warped], IDENTITY, new Uint8Array([1]), 0, exportName);
+        buffer = res.buffer;
+        triangles = res.triangles;
+      }
+    } else {
+      const res = writeMeshByFormat(format, [warped], IDENTITY, new Uint8Array([1]), 0, exportName);
+      buffer = res.buffer;
+      triangles = res.triangles;
+    }
+    post(
+      {
+        type: "EXPORTED",
+        jobId: msg.jobId,
+        buffer,
+        triangles,
+        format,
+        rawTriangles: triangles,
+        isWatertight: st.openEdges === 0 && st.nonManifoldEdges === 0,
+        optimizeMode: "none",
+      },
+      [buffer]
+    );
+    return;
+  }
+
+  // Lossless unchanged-region merging for solid3d (0.0000 mm geometric error, zero QEM melting!)
+  if (mode === "merge_unchanged" && msg.params?.engine === "solid3d" && model && msg.offsets && msg.anglesDeg) {
+    const [wasm, rust] = await Promise.all([getWasm(), getRustCore().catch(() => null)]);
+    const merged = buildLosslessMergedExport(
+      wasm,
+      rust,
+      mesh,
+      model,
+      msg.params,
+      last.totalH,
+      msg.offsets,
+      msg.anglesDeg,
+      msg.include,
+      (done, total, stage) => post({ type: "PROGRESS", jobId: msg.jobId, done, total, stage }),
+      format,
+      exportName
+    );
+    post(
+      {
+        type: "EXPORTED",
+        jobId: msg.jobId,
+        buffer: merged.buffer,
+        triangles: merged.triangles,
+        format,
+        isWatertight: merged.isWatertight,
+        mergedRuns: merged.mergedRuns,
+        optimizeMode: mode,
+      },
+      [merged.buffer]
+    );
+    return;
+  }
+
+  // Exact per-layer write (STL / 3MF / OBJ)
+  const { buffer, triangles } = writeMeshByFormat(format, last.meshes, msg.matrices, msg.include, last.lo, exportName);
+  post({ type: "EXPORTED", jobId: msg.jobId, buffer, triangles, format, rawTriangles: triangles, isWatertight: model !== null, optimizeMode: mode }, [buffer]);
+}
+
+self.onmessage = async (e: MessageEvent<Req>) => {
+  const msg = e.data;
+  try {
+    if (msg.type === "LOAD") await onLoad(msg);
+    else if (msg.type === "SLICE") await onSlice(msg);
+    else if (msg.type === "EXPORT") await onExport(msg);
+    else if (msg.type === "RESCALE") await onRescale(msg);
+    else if (msg.type === "SET_SCALE") await onSetScale(msg);
+    else if (msg.type === "ORIENT") await onOrient(msg);
+    else if (msg.type === "SIMPLIFY_PREVIEW" || msg.type === "SIMPLIFY_APPLY") await onSimplify(msg);
+  } catch (err) {
+    const er = err as Error;
+    post({ type: "ERROR", jobId: msg.jobId, code: "FAILED", message: er.message ?? String(err), stack: er.stack, degradable: false });
+  }
+};

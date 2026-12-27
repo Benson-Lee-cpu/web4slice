@@ -1,0 +1,16 @@
+{
+  "name": "slicer-wasm",
+  "type": "module",
+  "version": "0.2.0",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "slicer_wasm_bg.wasm",
+    "slicer_wasm.js",
+    "slicer_wasm.d.ts"
+  ],
+  "main": "slicer_wasm.js",
+  "types": "slicer_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

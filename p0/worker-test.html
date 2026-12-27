@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>worker test</title><pre id="o">running…</pre>
+<script type="module">
+const w = new Worker(new URL("./manifold.worker.ts", import.meta.url), { type: "module" });
+w.onmessage = e => document.getElementById("o").textContent = JSON.stringify(e.data);
+w.onerror = e => document.getElementById("o").textContent = "ERR " + e.message;
+w.postMessage(1);
+</script>

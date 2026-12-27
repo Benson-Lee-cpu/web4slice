@@ -1,0 +1,20 @@
+node_modules
+dist
+dist-p0
+*.log
+.vite
+.vercel
+.env
+.env.*
+!.env.example
+coverage
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+
+# v2.0 Rust build outputs and test reports (from working on v2.0-rust in this folder)
+target
+p0v2/pkg
+p0v2/pkg-threads
+p0v2/results/
+.claude/worktrees/
