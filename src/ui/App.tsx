@@ -3,19 +3,32 @@ import { Viewport, type MaterialFinish } from "../render/viewport";
 import { SliderField } from "./SliderField";
 import {
   AlertIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  BoxSilhouette,
   CheckIcon,
   CloseIcon,
+  ContourStepIcon,
   CubeIcon,
+  CylHemiSilhouette,
   DownloadIcon,
+  FileMeshIcon,
+  FrustumSilhouette,
   HelpIcon,
   LayersIcon,
+  MoveAxesIcon,
   PaletteIcon,
+  PanelCollapseIcon,
   PlusIcon,
+  RangeBracketIcon,
   RefreshIcon,
   ResetViewIcon,
   RotateLeftIcon,
   RotateRightIcon,
   SlidersIcon,
+  SmoothWaveIcon,
+  SolidSliceIcon,
+  SpiralIcon,
   TargetIcon,
   TrashIcon,
   UploadIcon,
@@ -65,10 +78,20 @@ import { SizeStatusBar } from "./SizeStatusBar";
 const SimplifyDialog = lazy(() => import("./SimplifyDialog").then(m => ({ default: m.SimplifyDialog })));
 const DEBUG = new URLSearchParams(location.search).has("debug");
 
-const ENGINE_OPTIONS: { id: SliceEngine; label: string; desc: string }[] = [
-  { id: "warp", label: "連續平滑", desc: "高密度平滑曲面，自動控管於 75 萬面以內" },
-  { id: "solid3d", label: "真 3D 切片", desc: "精準切割，零失真合併" },
-  { id: "contour25d", label: "2.5D 等高線", desc: "去共線冗餘，階梯紋理" },
+type StudioStep = "model" | "slice" | "deform" | "export";
+type DeformTab = "spiral" | "linear";
+
+const STEPS: { id: StudioStep; label: string; title: string; subtitle: string; icon: React.ReactNode }[] = [
+  { id: "model", label: "模型", title: "載入模型", subtitle: "匯入檔案或選擇內建幾何模型", icon: <CubeIcon /> },
+  { id: "slice", label: "切片", title: "形變與切片", subtitle: "選擇幾何引擎與層數設定", icon: <LayersIcon /> },
+  { id: "deform", label: "變形", title: "變形規則", subtitle: "拖曳滑桿調整螺旋與線性偏移", icon: <SlidersIcon /> },
+  { id: "export", label: "匯出", title: "匯出模型", subtitle: "選擇 3D 列印或網格檔案格式", icon: <DownloadIcon /> },
+];
+
+const ENGINE_OPTIONS: { id: SliceEngine; label: string; desc: string; icon: React.ReactNode }[] = [
+  { id: "warp", label: "連續平滑", desc: "高密度平滑曲面，控管於 75 萬面內", icon: <SmoothWaveIcon /> },
+  { id: "solid3d", label: "真 3D 切片", desc: "精準切割，零失真合併未變形區段", icon: <SolidSliceIcon /> },
+  { id: "contour25d", label: "2.5D 等高線", desc: "去除共線冗餘，俐落階梯層紋", icon: <ContourStepIcon /> },
 ];
 
 const FINISH_OPTIONS: { id: MaterialFinish; label: string }[] = [
@@ -77,10 +100,10 @@ const FINISH_OPTIONS: { id: MaterialFinish; label: string }[] = [
   { id: "aluminum", label: "霧鋁" },
 ];
 
-const FORMAT_OPTIONS: { id: ExportFormat; label: string }[] = [
-  { id: "stl", label: "STL" },
-  { id: "3mf", label: "3MF" },
-  { id: "obj", label: "OBJ" },
+const FORMAT_OPTIONS: { id: ExportFormat; label: string; desc: string }[] = [
+  { id: "stl", label: "STL", desc: "通用 Binary 網格" },
+  { id: "3mf", label: "3MF", desc: "Bambu · Prusa · Orca" },
+  { id: "obj", label: "OBJ", desc: "Blender · 通用建模" },
 ];
 
 const LAYER_PRESETS = [10, 50, 100, 300, 1000] as const;
@@ -107,432 +130,586 @@ function ColorSwatch({ label, value, onChange }: { label: string; value: string;
   );
 }
 
-function Sidebar({ onRequestReload }: { onRequestReload: () => void }) {
+function StudioDrawer({
+  step,
+  setStep,
+  collapsed,
+  setCollapsed,
+  onRequestReload,
+  onOpenHelp,
+}: {
+  step: StudioStep;
+  setStep: (s: StudioStep) => void;
+  collapsed: boolean;
+  setCollapsed: (v: boolean) => void;
+  onRequestReload: () => void;
+  onOpenHelp: () => void;
+}) {
   const s = useStore();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [deformTab, setDeformTab] = useState<DeformTab>("spiral");
+
   const N = s.params.layerCount;
   const f = s.form;
   const orig = s.info ? sizeOf(s.info) : null;
-  const [help, setHelp] = useState(false);
-
+  const stepIdx = STEPS.findIndex(st => st.id === step);
+  const curStep = STEPS[stepIdx]!;
   const exportLabel = `匯出 ${s.exportFormat.toUpperCase()} 模型`;
-  const activeEngine = ENGINE_OPTIONS.find(o => o.id === s.params.engine)!;
 
   return (
-    <aside className="sidebar" aria-label="控制工作室">
-      <header className="brand-header">
+    <aside className={"left-dock" + (collapsed ? " is-collapsed" : "")} aria-label="工作室控制列">
+      {/* Compact Top Brand Pill spanning rail + drawer */}
+      <header className="dock-brand">
         <div className="brand-title-wrap">
           <span className="brand-mark" aria-hidden="true" />
           <div className="brand-copy">
             <h1 className="brand-title">真 ‧ 切片</h1>
-            <span className="brand-sub">3D 空間形變工作室</span>
+            {!collapsed && <span className="brand-sub">3D 空間形變工作室</span>}
           </div>
         </div>
-        <div className="header-actions">
-          <button type="button" className="btn-ghost small icon-text" onClick={onRequestReload} title="重新整理並恢復初始值" aria-label="重設並恢復初始值">
-            <RefreshIcon />
-            <span>重設</span>
-          </button>
-          <button type="button" className="btn-ghost small icon-text" onClick={() => setHelp(true)} aria-label="開啟使用說明">
-            <HelpIcon />
-            <span>說明</span>
-          </button>
-        </div>
+        {!collapsed && (
+          <div className="header-actions">
+            <button type="button" className="icon-btn" onClick={onRequestReload} title="重新整理並恢復初始值" aria-label="重設並恢復初始值">
+              <RefreshIcon />
+            </button>
+            <button type="button" className="icon-btn" onClick={onOpenHelp} title="使用說明" aria-label="開啟使用說明">
+              <HelpIcon />
+            </button>
+            <button type="button" className="icon-btn" onClick={() => setCollapsed(true)} title="收合參數面板" aria-label="收合參數面板">
+              <PanelCollapseIcon />
+            </button>
+          </div>
+        )}
       </header>
-      {help && <HelpDialog onClose={() => setHelp(false)} />}
 
-      <div className="sidebar-scroll">
-        {/* Section 1: Model Source */}
-        <section className="section">
-          <div className="section-head">
-            <CubeIcon />
-            <h2>模型來源</h2>
-          </div>
-
-          <input
-            ref={fileRef}
-            type="file"
-            hidden
-            accept=".stl,.obj,.3mf,.ply"
-            onChange={e => {
-              const fl = e.target.files?.[0];
-              if (fl) loadFile(fl);
-              e.target.value = "";
-            }}
-          />
-
-          <button
-            type="button"
-            className="btn-secondary full icon-text"
-            disabled={s.busy || s.picking}
-            onClick={() => fileRef.current?.click()}
-          >
-            <UploadIcon />
-            <span>匯入 3D 模型（STL / 3MF / OBJ / PLY）</span>
-          </button>
-
-          <div className="demo-strip" role="group" aria-label="示範模型">
-            <button type="button" className="btn-chip" disabled={s.busy || s.picking} onClick={() => loadDemo("cyl")}>
-              圓柱半球 28cm
-            </button>
-            <button type="button" className="btn-chip" disabled={s.busy || s.picking} onClick={() => loadDemo("box")}>
-              長方柱 20cm
-            </button>
-            <button type="button" className="btn-chip" disabled={s.busy || s.picking} onClick={() => loadDemo("fru")}>
-              梯形台 8cm
-            </button>
-          </div>
-
-          {s.info && (
-            <div className="model-card">
-              <div className="model-card-top">
-                <span className="model-name" title={s.info.fileName}>{s.info.fileName}</span>
-                <span className={"status-tag " + (s.info.isManifold ? "ok" : "warn")}>
-                  {s.info.isManifold ? <CheckIcon /> : <AlertIcon />}
-                  <span>{s.info.isManifold ? "水密" : "非封閉"}</span>
-                </span>
-              </div>
-              <dl className="metrics-grid">
-                <div>
-                  <dt>原始 / 輸出面數</dt>
-                  <dd className="num">
-                    {s.info.faceCount.toLocaleString()}
-                    {s.sliceTriangles > 0 ? ` → ${s.sliceTriangles.toLocaleString()}` : ""}
-                  </dd>
-                </div>
-                <div>
-                  <dt>成品尺寸 (mm)</dt>
-                  <dd className="num">{s.dims ? fmt1(s.dims.size) : orig ? fmt1(orig) : "—"}</dd>
-                </div>
-              </dl>
-              <div className="model-card-actions">
-                <button
-                  type="button"
-                  className={"btn-subtle icon-text" + (s.picking ? " is-active" : "")}
-                  disabled={s.busy}
-                  onClick={() => togglePick()}
-                >
-                  <TargetIcon />
-                  <span>{s.picking ? "取消貼地模式" : "底面貼地對齊"}</span>
-                </button>
-                <span className="status-note num">
-                  {s.params.engine === "warp"
-                    ? `平滑流形${s.sliceMs !== null ? ` · ${s.sliceMs} ms` : ""}`
-                    : s.sliceH > 0
-                      ? `層高 ${s.sliceH.toFixed(2)} mm · ${s.slots.length} 層`
-                      : s.status}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {s.unitHint && (
-            <div className="unit-banner" role="alert">
-              <p>模型最長邊小於 5 mm，可能是公分或英吋單位。</p>
-              <div className="unit-actions">
-                <button type="button" className="btn-chip" onClick={() => applyUnitScale(10)}>換算公分 ×10</button>
-                <button type="button" className="btn-chip" onClick={() => applyUnitScale(25.4)}>換算英吋 ×25.4</button>
-                <button type="button" className="btn-ghost" onClick={dismissUnitHint}>忽略</button>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Section 2: Engine & Slicing */}
-        <section className="section">
-          <div className="section-head">
-            <LayersIcon />
-            <h2>形變與切片</h2>
-          </div>
-
-          <div className="segmented" role="radiogroup" aria-label="形變與切片引擎">
-            {ENGINE_OPTIONS.map(opt => (
+      <div className="dock-body">
+        {/* Far-Left Vertical Icon Rail (Intertwin-style compact step rail) */}
+        <nav className="step-rail" aria-label="工作流程步驟">
+          {STEPS.map(st => {
+            const active = st.id === step && !collapsed;
+            const badgeCount = st.id === "deform" && s.rules.length > 0 ? s.rules.length : 0;
+            return (
               <button
-                key={opt.id}
+                key={st.id}
                 type="button"
-                role="radio"
-                aria-checked={s.params.engine === opt.id}
-                className={"seg-btn" + (s.params.engine === opt.id ? " is-on" : "")}
-                disabled={s.busy || s.picking}
-                onClick={() => setParams({ engine: opt.id })}
+                className={"rail-btn" + (active ? " is-on" : "")}
+                aria-current={active ? "step" : undefined}
+                onClick={() => {
+                  if (collapsed) setCollapsed(false);
+                  setStep(st.id);
+                }}
               >
-                {opt.label}
+                <span className="rail-ico">{st.icon}</span>
+                <span className="rail-lbl">{st.label}</span>
+                {badgeCount > 0 && <span className="rail-badge num">{badgeCount}</span>}
               </button>
-            ))}
-          </div>
-          <p className="field-caption">{activeEngine.desc}</p>
-
-          <SliderField
-            label={s.params.engine === "warp" ? "參考切分層數" : "總切片層數"}
-            value={s.params.layerCount}
-            min={2}
-            max={MAX_LAYERS}
-            step={1}
-            unit="層"
-            logarithmic
-            disabled={s.busy}
-            onChange={v => setParams({ layerCount: v })}
-          />
-
-          <div className="preset-strip" role="group" aria-label="常用切片層數">
-            {LAYER_PRESETS.map(cnt => (
-              <button
-                key={cnt}
-                type="button"
-                className={"btn-preset" + (s.params.layerCount === cnt ? " is-on" : "")}
-                disabled={s.busy}
-                onClick={() => setParams({ layerCount: cnt })}
-              >
-                {cnt}
+            );
+          })}
+          {collapsed && (
+            <div className="rail-footer">
+              <button type="button" className="rail-mini-btn" onClick={() => setCollapsed(false)} title="展開參數面板" aria-label="展開參數面板">
+                <PanelCollapseIcon />
               </button>
-            ))}
-          </div>
-
-          {s.params.engine !== "warp" && (
-            <SliderField
-              label="層間重疊"
-              value={s.params.overlapMm}
-              min={0}
-              max={0.5}
-              step={0.01}
-              decimals={2}
-              unit="mm"
-              disabled={s.busy}
-              onChange={v => setParams({ overlapMm: v })}
-            />
-          )}
-
-          {s.params.engine === "contour25d" && (
-            <div className="inline-control">
-              <label htmlFor="contour-prec">2D 輪廓精度</label>
-              <select
-                id="contour-prec"
-                className="select-input"
-                value={String(s.params.contourSimplifyMm ?? 0.0001)}
-                onChange={e => setParams({ contourSimplifyMm: Number(e.target.value) })}
-              >
-                <option value="0.0001">完全無損（去除共線冗餘）</option>
-                <option value="0.1">列印精準 0.10 mm</option>
-                <option value="0.25">俐落簡化 0.25 mm</option>
-              </select>
+              <button type="button" className="rail-mini-btn" onClick={onRequestReload} title="重設並恢復初始值" aria-label="重設並恢復初始值">
+                <RefreshIcon />
+              </button>
+              <button type="button" className="rail-mini-btn" onClick={onOpenHelp} title="使用說明" aria-label="開啟使用說明">
+                <HelpIcon />
+              </button>
             </div>
           )}
+        </nav>
 
-          <button
-            type="button"
-            className="btn-secondary full icon-text"
-            disabled={s.busy || s.picking || !s.info}
-            onClick={() => runSlice()}
-          >
-            <RefreshIcon />
-            <span>{s.params.engine === "warp" ? "重新計算形變" : "套用切片設定"}</span>
-          </button>
-        </section>
-
-        {/* Section 3: Deformation Rules */}
-        <section className="section">
-          <div className="section-head">
-            <SlidersIcon />
-            <h2>變形規則</h2>
-          </div>
-
-          <div className="rule-group">
-            <span className="subhead">作用區間</span>
-            <div className="slider-pair">
-              <SliderField
-                label="起始層"
-                value={f.start}
-                min={1}
-                max={N}
-                step={1}
-                unit="層"
-                onChange={v => setForm({ start: Math.min(v, f.end) })}
-              />
-              <SliderField
-                label="結束層"
-                value={f.end}
-                min={1}
-                max={N}
-                step={1}
-                unit="層"
-                onChange={v => setForm({ end: Math.max(v, f.start) })}
-              />
+        {/* Active Step Parameter Drawer (compact, zero page scroll) */}
+        {!collapsed && (
+          <div className="step-drawer">
+            <div className="drawer-head">
+              <div className="drawer-head-row">
+                <span className="drawer-ico">{curStep.icon}</span>
+                <h2>{curStep.title}</h2>
+                <span className="step-counter num">{stepIdx + 1} / {STEPS.length}</span>
+              </div>
+              <p className="drawer-sub">{curStep.subtitle}</p>
             </div>
-          </div>
 
-          <div className="rule-group">
-            <span className="subhead">線性平移（每層遞進）</span>
-            <SliderField
-              label="前後遞進 Y"
-              value={f.fbCm}
-              min={-50}
-              max={50}
-              sliderMin={-5}
-              sliderMax={5}
-              step={0.05}
-              decimals={2}
-              unit="cm"
-              onChange={v => setForm({ fbCm: v })}
-            />
-            <SliderField
-              label="左右遞進 X"
-              value={f.lrCm}
-              min={-50}
-              max={50}
-              sliderMin={-5}
-              sliderMax={5}
-              step={0.05}
-              decimals={2}
-              unit="cm"
-              onChange={v => setForm({ lrCm: v })}
-            />
-          </div>
+            <div className="drawer-content">
+              {/* STEP 1: MODEL */}
+              {step === "model" && (
+                <div className="step-pane">
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    hidden
+                    accept=".stl,.obj,.3mf,.ply"
+                    onChange={e => {
+                      const fl = e.target.files?.[0];
+                      if (fl) loadFile(fl);
+                      e.target.value = "";
+                    }}
+                  />
 
-          <div className="rule-group">
-            <span className="subhead">螺旋與旋轉</span>
-            <SliderField
-              label="每層旋轉角"
-              value={f.dth}
-              min={-180}
-              max={180}
-              sliderMin={-30}
-              sliderMax={30}
-              step={0.5}
-              decimals={1}
-              unit="°"
-              onChange={v => setForm({ dth: v })}
-            />
-            <SliderField
-              label="螺旋中心 X"
-              value={f.cxCm}
-              min={-500}
-              max={500}
-              sliderMin={-20}
-              sliderMax={20}
-              step={0.5}
-              decimals={1}
-              unit="cm"
-              onChange={v => setForm({ cxCm: v })}
-            />
-            <SliderField
-              label="螺旋中心 Y"
-              value={f.cyCm}
-              min={-500}
-              max={500}
-              sliderMin={-20}
-              sliderMax={20}
-              step={0.5}
-              decimals={1}
-              unit="cm"
-              onChange={v => setForm({ cyCm: v })}
-            />
-            <SliderField
-              label="額外自轉角"
-              value={f.meshDth}
-              min={-180}
-              max={180}
-              sliderMin={-30}
-              sliderMax={30}
-              step={0.5}
-              decimals={1}
-              unit="°"
-              onChange={v => setForm({ meshDth: v })}
-            />
-          </div>
-
-          <div className="toggle-stack">
-            <label className="toggle-row">
-              <input type="checkbox" checked={f.keepOri} onChange={e => setForm({ keepOri: e.target.checked })} />
-              <span className="toggle-box" aria-hidden="true" />
-              <span>僅沿軌道平移，保持模型原始朝向</span>
-            </label>
-            <label className="toggle-row">
-              <input type="checkbox" checked={s.carry} onChange={e => setCarry(e.target.checked)} />
-              <span className="toggle-box" aria-hidden="true" />
-              <span>結束層之後延續累積偏移與旋轉</span>
-            </label>
-          </div>
-
-          <div className="rule-actions">
-            <button type="button" className="btn-secondary icon-text" onClick={addRule}>
-              <PlusIcon />
-              <span>新增規則</span>
-            </button>
-            <button
-              type="button"
-              className="btn-danger-ghost icon-text"
-              onClick={removeRule}
-              disabled={s.selected < 0}
-            >
-              <TrashIcon />
-              <span>刪除規則</span>
-            </button>
-          </div>
-
-          {s.rules.length > 0 ? (
-            <ul className="rule-list" aria-label="已套用的變形規則">
-              {s.rules.map((r, i) => (
-                <li key={i}>
                   <button
                     type="button"
-                    className={"rule-item" + (i === s.selected ? " is-selected" : "")}
-                    onClick={() => selectRule(i)}
+                    className="btn-secondary full icon-text"
+                    disabled={s.busy || s.picking}
+                    onClick={() => fileRef.current?.click()}
                   >
-                    <span className="rule-text">{formatRule(r)}</span>
+                    <UploadIcon />
+                    <span>匯入 3D 模型（STL / 3MF / OBJ / PLY）</span>
                   </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="empty-rules">
-              尚未新增變形規則。調整上方滑桿後點選「新增規則」即可即時預覽效果。
+
+                  <div className="group-caption">
+                    <CubeIcon />
+                    <span>內建示範模型</span>
+                  </div>
+                  <div className="demo-cards" role="group" aria-label="示範模型">
+                    <button type="button" className="demo-card" disabled={s.busy || s.picking} onClick={() => loadDemo("cyl")}>
+                      <CylHemiSilhouette />
+                      <span className="demo-name">圓柱半球</span>
+                      <span className="demo-meta num">28 cm</span>
+                    </button>
+                    <button type="button" className="demo-card" disabled={s.busy || s.picking} onClick={() => loadDemo("box")}>
+                      <BoxSilhouette />
+                      <span className="demo-name">長方柱</span>
+                      <span className="demo-meta num">20 cm</span>
+                    </button>
+                    <button type="button" className="demo-card" disabled={s.busy || s.picking} onClick={() => loadDemo("fru")}>
+                      <FrustumSilhouette />
+                      <span className="demo-name">梯形台</span>
+                      <span className="demo-meta num">8 cm</span>
+                    </button>
+                  </div>
+
+                  {s.info ? (
+                    <div className="model-card">
+                      <div className="model-card-top">
+                        <span className="model-name" title={s.info.fileName}>{s.info.fileName}</span>
+                        <span className={"status-tag " + (s.info.isManifold ? "ok" : "warn")}>
+                          {s.info.isManifold ? <CheckIcon /> : <AlertIcon />}
+                          <span>{s.info.isManifold ? "水密" : "非封閉"}</span>
+                        </span>
+                      </div>
+                      <dl className="metrics-grid">
+                        <div>
+                          <dt>原始 / 輸出面數</dt>
+                          <dd className="num">
+                            {s.info.faceCount.toLocaleString()}
+                            {s.sliceTriangles > 0 ? ` → ${s.sliceTriangles.toLocaleString()}` : ""}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>成品尺寸 (mm)</dt>
+                          <dd className="num">{s.dims ? fmt1(s.dims.size) : orig ? fmt1(orig) : "—"}</dd>
+                        </div>
+                      </dl>
+                      <div className="model-card-actions">
+                        <button
+                          type="button"
+                          className={"btn-subtle icon-text" + (s.picking ? " is-active" : "")}
+                          disabled={s.busy}
+                          onClick={() => togglePick()}
+                        >
+                          <TargetIcon />
+                          <span>{s.picking ? "取消貼地" : "底面貼地對齊"}</span>
+                        </button>
+                        <span className="status-note num">
+                          {s.params.engine === "warp"
+                            ? `平滑流形${s.sliceMs !== null ? ` · ${s.sliceMs} ms` : ""}`
+                            : s.sliceH > 0
+                              ? `層高 ${s.sliceH.toFixed(2)} mm · ${s.slots.length} 層`
+                              : ""}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="empty-box">
+                      點選上方按鈕匯入檔案，或直接將 3D 模型拖曳進右側展示台。匯入外部模型時可自由拖曳減面拉桿。
+                    </div>
+                  )}
+
+                  {s.unitHint && (
+                    <div className="unit-banner" role="alert">
+                      <p>模型最長邊小於 5 mm，可能是公分或英吋單位。</p>
+                      <div className="unit-actions">
+                        <button type="button" className="btn-chip" onClick={() => applyUnitScale(10)}>換算公分 ×10</button>
+                        <button type="button" className="btn-chip" onClick={() => applyUnitScale(25.4)}>換算英吋 ×25.4</button>
+                        <button type="button" className="btn-ghost small" onClick={dismissUnitHint}>忽略</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* STEP 2: ENGINE & SLICE */}
+              {step === "slice" && (
+                <div className="step-pane">
+                  <div className="engine-list" role="radiogroup" aria-label="形變與切片引擎">
+                    {ENGINE_OPTIONS.map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={s.params.engine === opt.id}
+                        className={"engine-card" + (s.params.engine === opt.id ? " is-on" : "")}
+                        disabled={s.busy || s.picking}
+                        onClick={() => setParams({ engine: opt.id })}
+                      >
+                        <span className="engine-ico">{opt.icon}</span>
+                        <span className="engine-copy">
+                          <span className="engine-name">{opt.label}</span>
+                          <span className="engine-desc">{opt.desc}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="compact-card">
+                    <SliderField
+                      label={s.params.engine === "warp" ? "參考切分層數" : "總切片層數"}
+                      value={s.params.layerCount}
+                      min={2}
+                      max={MAX_LAYERS}
+                      step={1}
+                      unit="層"
+                      logarithmic
+                      disabled={s.busy}
+                      onChange={v => setParams({ layerCount: v })}
+                    />
+
+                    <div className="preset-strip" role="group" aria-label="常用切片層數">
+                      {LAYER_PRESETS.map(cnt => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          className={"btn-preset" + (s.params.layerCount === cnt ? " is-on" : "")}
+                          disabled={s.busy}
+                          onClick={() => setParams({ layerCount: cnt })}
+                        >
+                          {cnt}
+                        </button>
+                      ))}
+                    </div>
+
+                    {s.params.engine !== "warp" && (
+                      <SliderField
+                        label="層間重疊"
+                        value={s.params.overlapMm}
+                        min={0}
+                        max={0.5}
+                        step={0.01}
+                        decimals={2}
+                        unit="mm"
+                        disabled={s.busy}
+                        onChange={v => setParams({ overlapMm: v })}
+                      />
+                    )}
+
+                    {s.params.engine === "contour25d" && (
+                      <div className="inline-control">
+                        <label htmlFor="contour-prec">2D 輪廓精度</label>
+                        <select
+                          id="contour-prec"
+                          className="select-input"
+                          value={String(s.params.contourSimplifyMm ?? 0.0001)}
+                          onChange={e => setParams({ contourSimplifyMm: Number(e.target.value) })}
+                        >
+                          <option value="0.0001">完全無損（去除共線冗餘）</option>
+                          <option value="0.1">列印精準 0.10 mm</option>
+                          <option value="0.25">俐落簡化 0.25 mm</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn-secondary full icon-text"
+                    disabled={s.busy || s.picking || !s.info}
+                    onClick={() => runSlice()}
+                  >
+                    <RefreshIcon />
+                    <span>{s.params.engine === "warp" ? "重新計算形變" : "套用切片設定"}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* STEP 3: DEFORM RULES (Compact sub-tabs so zero scrolling!) */}
+              {step === "deform" && (
+                <div className="step-pane">
+                  <div className="compact-card">
+                    <div className="group-caption">
+                      <RangeBracketIcon />
+                      <span>作用區間</span>
+                    </div>
+                    <div className="slider-pair">
+                      <SliderField
+                        label="起始層"
+                        value={f.start}
+                        min={1}
+                        max={N}
+                        step={1}
+                        unit="層"
+                        onChange={v => setForm({ start: Math.min(v, f.end) })}
+                      />
+                      <SliderField
+                        label="結束層"
+                        value={f.end}
+                        min={1}
+                        max={N}
+                        step={1}
+                        unit="層"
+                        onChange={v => setForm({ end: Math.max(v, f.start) })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="subtab-bar" role="tablist" aria-label="變形方式">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={deformTab === "spiral"}
+                      className={"subtab-btn icon-text" + (deformTab === "spiral" ? " is-on" : "")}
+                      onClick={() => setDeformTab("spiral")}
+                    >
+                      <SpiralIcon />
+                      <span>螺旋與旋轉</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={deformTab === "linear"}
+                      className={"subtab-btn icon-text" + (deformTab === "linear" ? " is-on" : "")}
+                      onClick={() => setDeformTab("linear")}
+                    >
+                      <MoveAxesIcon />
+                      <span>線性平移</span>
+                    </button>
+                  </div>
+
+                  {deformTab === "spiral" ? (
+                    <div className="compact-card">
+                      <SliderField
+                        label="每層旋轉角"
+                        value={f.dth}
+                        min={-180}
+                        max={180}
+                        sliderMin={-30}
+                        sliderMax={30}
+                        step={0.5}
+                        decimals={1}
+                        unit="°"
+                        onChange={v => setForm({ dth: v })}
+                      />
+                      <div className="slider-pair">
+                        <SliderField
+                          label="中心 X"
+                          value={f.cxCm}
+                          min={-500}
+                          max={500}
+                          sliderMin={-20}
+                          sliderMax={20}
+                          step={0.5}
+                          decimals={1}
+                          unit="cm"
+                          onChange={v => setForm({ cxCm: v })}
+                        />
+                        <SliderField
+                          label="中心 Y"
+                          value={f.cyCm}
+                          min={-500}
+                          max={500}
+                          sliderMin={-20}
+                          sliderMax={20}
+                          step={0.5}
+                          decimals={1}
+                          unit="cm"
+                          onChange={v => setForm({ cyCm: v })}
+                        />
+                      </div>
+                      <SliderField
+                        label="額外自轉角"
+                        value={f.meshDth}
+                        min={-180}
+                        max={180}
+                        sliderMin={-30}
+                        sliderMax={30}
+                        step={0.5}
+                        decimals={1}
+                        unit="°"
+                        onChange={v => setForm({ meshDth: v })}
+                      />
+                    </div>
+                  ) : (
+                    <div className="compact-card">
+                      <SliderField
+                        label="前後遞進 Y"
+                        value={f.fbCm}
+                        min={-50}
+                        max={50}
+                        sliderMin={-5}
+                        sliderMax={5}
+                        step={0.05}
+                        decimals={2}
+                        unit="cm"
+                        onChange={v => setForm({ fbCm: v })}
+                      />
+                      <SliderField
+                        label="左右遞進 X"
+                        value={f.lrCm}
+                        min={-50}
+                        max={50}
+                        sliderMin={-5}
+                        sliderMax={5}
+                        step={0.05}
+                        decimals={2}
+                        unit="cm"
+                        onChange={v => setForm({ lrCm: v })}
+                      />
+                    </div>
+                  )}
+
+                  <div className="toggle-stack">
+                    <label className="toggle-row compact">
+                      <input type="checkbox" checked={f.keepOri} onChange={e => setForm({ keepOri: e.target.checked })} />
+                      <span className="toggle-box" aria-hidden="true" />
+                      <span>僅沿軌道平移，保持模型原始朝向</span>
+                    </label>
+                    <label className="toggle-row compact">
+                      <input type="checkbox" checked={s.carry} onChange={e => setCarry(e.target.checked)} />
+                      <span className="toggle-box" aria-hidden="true" />
+                      <span>結束層之後延續累積偏移與旋轉</span>
+                    </label>
+                  </div>
+
+                  <div className="rule-actions">
+                    <button type="button" className="btn-secondary icon-text" onClick={addRule}>
+                      <PlusIcon />
+                      <span>新增規則</span>
+                    </button>
+                    <button type="button" className="btn-danger-ghost icon-text" onClick={removeRule} disabled={s.selected < 0}>
+                      <TrashIcon />
+                      <span>刪除規則</span>
+                    </button>
+                  </div>
+
+                  {s.rules.length > 0 ? (
+                    <ul className="rule-list" aria-label="已套用的變形規則">
+                      {s.rules.map((r, i) => (
+                        <li key={i}>
+                          <button
+                            type="button"
+                            className={"rule-item" + (i === s.selected ? " is-selected" : "")}
+                            onClick={() => selectRule(i)}
+                          >
+                            {formatRule(r)}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="empty-box compact">尚未新增規則，調整數值後按「新增規則」套用。</div>
+                  )}
+                </div>
+              )}
+
+              {/* STEP 4: EXPORT */}
+              {step === "export" && (
+                <div className="step-pane">
+                  <div className="format-list" role="radiogroup" aria-label="匯出檔案格式">
+                    {FORMAT_OPTIONS.map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={s.exportFormat === opt.id}
+                        className={"format-card" + (s.exportFormat === opt.id ? " is-on" : "")}
+                        onClick={() => setExportFormat(opt.id)}
+                      >
+                        <span className="format-ico"><FileMeshIcon /></span>
+                        <span className="format-copy">
+                          <span className="format-name">{opt.label}</span>
+                          <span className="format-desc">{opt.desc}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {s.params.engine === "solid3d" && (
+                    <label className="toggle-row compact">
+                      <input
+                        type="checkbox"
+                        checked={s.exportOptimize === "merge_unchanged"}
+                        onChange={e => setExportOptimize((e.target.checked ? "merge_unchanged" : "none") as ExportOptimizeMode)}
+                      />
+                      <span className="toggle-box" aria-hidden="true" />
+                      <span>無損合併未變形區段（減少多餘切面）</span>
+                    </label>
+                  )}
+
+                  {s.info ? (
+                    <div className="model-card">
+                      <dl className="metrics-grid">
+                        <div>
+                          <dt>預估輸出面數</dt>
+                          <dd className="num">{(s.sliceTriangles || s.info.faceCount).toLocaleString()} 面</dd>
+                        </div>
+                        <div>
+                          <dt>成品尺寸 (mm)</dt>
+                          <dd className="num">{s.dims ? fmt1(s.dims.size) : orig ? fmt1(orig) : "—"}</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  ) : (
+                    <div className="empty-box">請先在「模型」步驟載入 3D 模型後再匯出。</div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn-primary full icon-text"
+                    disabled={s.busy || s.picking || !s.slots.length}
+                    onClick={() => exportStl()}
+                  >
+                    <DownloadIcon />
+                    <span>{exportLabel}</span>
+                  </button>
+                </div>
+              )}
             </div>
-          )}
-        </section>
-      </div>
 
-      {/* Sticky Export Dock — single primary CTA */}
-      <footer className="export-dock">
-        <div className="export-head">
-          <span className="export-label">匯出格式</span>
-          <div className="format-seg" role="radiogroup" aria-label="匯出檔案格式">
-            {FORMAT_OPTIONS.map(opt => (
+            {/* Sticky Step Navigation Footer (Intertwin-style prev / next) */}
+            <footer className="drawer-foot">
               <button
-                key={opt.id}
                 type="button"
-                role="radio"
-                aria-checked={s.exportFormat === opt.id}
-                className={"fmt-btn" + (s.exportFormat === opt.id ? " is-on" : "")}
-                onClick={() => setExportFormat(opt.id)}
+                className="btn-secondary icon-text"
+                disabled={stepIdx === 0}
+                onClick={() => setStep(STEPS[stepIdx - 1]!.id)}
               >
-                {opt.label}
+                <ArrowLeftIcon />
+                <span>上一步</span>
               </button>
-            ))}
+              {stepIdx < STEPS.length - 1 ? (
+                <button
+                  type="button"
+                  className="btn-secondary icon-text"
+                  onClick={() => setStep(STEPS[stepIdx + 1]!.id)}
+                >
+                  <span>下一步</span>
+                  <ArrowRightIcon />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-secondary icon-text"
+                  onClick={() => setStep("model")}
+                >
+                  <CubeIcon />
+                  <span>回第一步</span>
+                </button>
+              )}
+            </footer>
           </div>
-        </div>
-
-        {s.params.engine === "solid3d" && (
-          <label className="toggle-row compact">
-            <input
-              type="checkbox"
-              checked={s.exportOptimize === "merge_unchanged"}
-              onChange={e => setExportOptimize((e.target.checked ? "merge_unchanged" : "none") as ExportOptimizeMode)}
-            />
-            <span className="toggle-box" aria-hidden="true" />
-            <span>無損合併未變形區段（減少多餘切面）</span>
-          </label>
         )}
-
-        <button
-          type="button"
-          className="btn-primary full icon-text"
-          disabled={s.busy || s.picking || !s.slots.length}
-          onClick={() => exportStl()}
-        >
-          <DownloadIcon />
-          <span>{exportLabel}</span>
-        </button>
-      </footer>
+      </div>
     </aside>
   );
 }
@@ -568,24 +745,24 @@ export function App() {
   const fileDropRef = useRef<HTMLInputElement>(null);
   const allowUnloadRef = useRef(false);
   const s = useStore();
-  const [sidebarW, setSidebarW] = useState(368);
+  const [step, setStep] = useState<StudioStep>("model");
+  const [collapsed, setCollapsed] = useState(false);
   const [drag, setDrag] = useState(false);
   const [vpError, setVpError] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [reloadWarn, setReloadWarn] = useState(false);
+  const [help, setHelp] = useState(false);
 
   useEffect(() => {
     document.body.classList.toggle("busy-cursor", s.busy);
   }, [s.busy]);
 
   useEffect(() => {
-    // Browser native reload / tab close warning; bypassed only after the user confirms in-app reset
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (allowUnloadRef.current) return;
       e.preventDefault();
       e.returnValue = "";
     };
-    // Intercept keyboard reload (Cmd+R / Ctrl+R / F5) to display our explicit warning & reset dialog
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setReloadWarn(false);
@@ -628,28 +805,19 @@ export function App() {
     };
   }, []);
 
-  const startDrag = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const x0 = e.clientX;
-    const w0 = sidebarW;
-    const move = (m: PointerEvent) => setSidebarW(Math.max(320, Math.min(480, w0 + m.clientX - x0)));
-    const up = () => {
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
-    };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-  };
-
   const colorsDefault =
     (["bg", "grid", "odd", "even"] as const).every(k => s.view[k] === DEFAULT_COLORS[k]) && s.view.finish === "plaster";
 
   return (
     <div className="studio-shell">
-      <div className="sidebar-slot" style={{ width: sidebarW }}>
-        <Sidebar onRequestReload={() => setReloadWarn(true)} />
-      </div>
-      <div className="splitter" onPointerDown={startDrag} role="separator" aria-orientation="vertical" aria-label="調整側欄寬度" />
+      <StudioDrawer
+        step={step}
+        setStep={setStep}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+        onRequestReload={() => setReloadWarn(true)}
+        onOpenHelp={() => setHelp(true)}
+      />
 
       <main className="stage-slot">
         <div
@@ -693,7 +861,7 @@ export function App() {
             <div className="pick-banner" role="status">
               <TargetIcon />
               <span>請在 3D 模型上點選要貼齊建構板的平面</span>
-              <button type="button" className="btn-ghost" onClick={() => togglePick()}>取消</button>
+              <button type="button" className="btn-ghost small" onClick={() => togglePick()}>取消</button>
             </div>
           )}
 
@@ -750,9 +918,7 @@ export function App() {
               <div className="busy-card">
                 <div className="busy-title">
                   <span>{s.progress.stage}</span>
-                  {s.progress.total > 1 && (
-                    <span className="num">{s.progress.done} / {s.progress.total}</span>
-                  )}
+                  {s.progress.total > 1 && <span className="num">{s.progress.done} / {s.progress.total}</span>}
                 </div>
                 <div className="progress-track">
                   <div
@@ -760,23 +926,18 @@ export function App() {
                     style={{ width: `${Math.min(100, Math.round((s.progress.done / Math.max(1, s.progress.total)) * 100))}%` }}
                   />
                 </div>
-                <button type="button" className="btn-ghost" onClick={() => cancelJob()}>取消運算</button>
+                <button type="button" className="btn-ghost small" onClick={() => cancelJob()}>取消運算</button>
               </div>
             </div>
           )}
 
-          {/* Bottom floating Studio Dock (Material Finish + Edges + Color Popover) */}
+          {/* Bottom floating Studio Dock (Finish + Edges + Palette + Quick Export CTA) */}
           <div className="studio-dock-wrap">
             {paletteOpen && (
               <div className="palette-popover" role="dialog" aria-label="展示色彩設定">
                 <div className="popover-head">
                   <span>展示配色</span>
-                  <button
-                    type="button"
-                    className="btn-ghost small"
-                    disabled={colorsDefault}
-                    onClick={resetColors}
-                  >
+                  <button type="button" className="btn-ghost small" disabled={colorsDefault} onClick={resetColors}>
                     恢復預設
                   </button>
                 </div>
@@ -789,7 +950,7 @@ export function App() {
               </div>
             )}
 
-            <div className="studio-dock" role="toolbar" aria-label="模型展示設定">
+            <div className="studio-dock" role="toolbar" aria-label="模型展示與快捷匯出">
               <div className="dock-seg" role="radiogroup" aria-label="模型材質質感">
                 {FINISH_OPTIONS.map(opt => (
                   <button
@@ -826,6 +987,19 @@ export function App() {
                 <PaletteIcon />
                 <span>配色</span>
               </button>
+
+              <span className="dock-divider" aria-hidden="true" />
+
+              <button
+                type="button"
+                className="dock-export-btn icon-text"
+                disabled={s.busy || s.picking || !s.slots.length}
+                onClick={() => exportStl()}
+                title={`以目前格式（${s.exportFormat.toUpperCase()}）立即匯出`}
+              >
+                <DownloadIcon />
+                <span>匯出 {s.exportFormat.toUpperCase()}</span>
+              </button>
             </div>
           </div>
 
@@ -835,6 +1009,7 @@ export function App() {
         <SizeStatusBar />
       </main>
 
+      {help && <HelpDialog onClose={() => setHelp(false)} />}
       {s.simplify && <Suspense fallback={null}><SimplifyDialog /></Suspense>}
 
       {reloadWarn && (
