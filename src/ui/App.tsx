@@ -91,11 +91,11 @@ const DEBUG = new URLSearchParams(location.search).has("debug");
 type StudioStep = "model" | "slice" | "deform" | "export";
 type DeformTab = "spiral" | "linear";
 
-const STEPS: { id: StudioStep; label: string; title: string; subtitle: string; icon: React.ReactNode }[] = [
-  { id: "model", label: "模型", title: "載入模型", subtitle: "匯入檔案或選擇內建幾何模型", icon: <CubeIcon /> },
-  { id: "slice", label: "切片", title: "形變與切片", subtitle: "選擇幾何引擎與層數設定", icon: <LayersIcon /> },
-  { id: "deform", label: "變形", title: "變形規則", subtitle: "拖曳滑桿調整螺旋與線性偏移", icon: <SlidersIcon /> },
-  { id: "export", label: "匯出", title: "匯出模型", subtitle: "選擇 3D 列印或網格檔案格式", icon: <DownloadIcon /> },
+const STEPS: { id: StudioStep; label: string; en: string; title: string; subtitle: string; icon: React.ReactNode }[] = [
+  { id: "model", label: "模型", en: "MODEL", title: "載入模型", subtitle: "匯入檔案或選擇內建幾何模型", icon: <CubeIcon /> },
+  { id: "slice", label: "切片", en: "SLICE", title: "形變與切片", subtitle: "選擇幾何引擎與層數設定", icon: <LayersIcon /> },
+  { id: "deform", label: "變形", en: "DEFORM", title: "變形規則", subtitle: "拖曳滑桿調整螺旋與線性偏移", icon: <SlidersIcon /> },
+  { id: "export", label: "匯出", en: "EXPORT", title: "匯出模型", subtitle: "選擇 3D 列印或網格檔案格式", icon: <DownloadIcon /> },
 ];
 
 const ENGINE_OPTIONS: { id: SliceEngine; label: string; desc: string; icon: React.ReactNode }[] = [
@@ -195,8 +195,8 @@ function StudioDrawer({
         <div className="brand-title-wrap">
           <span className="brand-mark" aria-hidden="true" />
           <div className="brand-copy">
-            <h1 className="brand-title">真 ‧ 切片</h1>
-            {!collapsed && <span className="brand-sub">3D 空間形變工作室</span>}
+            <h1 className="brand-title">web4slice</h1>
+            {!collapsed && <span className="brand-sub">STL 階梯錯位切片</span>}
           </div>
         </div>
         {!collapsed && (
@@ -238,7 +238,7 @@ function StudioDrawer({
                 }}
               >
                 <span className="rail-ico">{st.icon}</span>
-                <span className="rail-lbl">{st.label}</span>
+                <span className="rail-lbl">{st.label}</span><span className="rail-en">{st.en}</span>
                 {badgeCount > 0 && <span className="rail-badge num">{badgeCount}</span>}
               </button>
             );
@@ -265,12 +265,12 @@ function StudioDrawer({
               <div className="drawer-head-row">
                 <span className="drawer-ico">{curStep.icon}</span>
                 <h2>{curStep.title}</h2>
-                <span className="step-counter num">{stepIdx + 1} / {STEPS.length}</span>
+                <span className="step-counter num">STEP 0{stepIdx + 1} / 0{STEPS.length} · {curStep.en}</span>
               </div>
               <p className="drawer-sub">{curStep.subtitle}</p>
             </div>
 
-            <div className="drawer-content">
+            <div className="drawer-content" key={step}>
               {/* STEP 1: MODEL */}
               {step === "model" && (
                 <div className="step-pane">
@@ -1058,7 +1058,7 @@ export function App() {
                 <div className="empty-icon">
                   <CubeIcon />
                 </div>
-                <h2>拖放 3D 模型到此處開始</h2>
+                <span className="empty-kicker">DROP MODEL / 拖放匯入</span><h2>拖放 3D 模型到此處開始</h2>
                 <p>支援 STL、3MF、OBJ 與 PLY 格式，所有幾何運算皆於本機瀏覽器執行。</p>
                 <div className="empty-actions">
                   <button type="button" className="btn-secondary icon-text" onClick={() => fileDropRef.current?.click()}>
@@ -1164,13 +1164,13 @@ export function App() {
 
               <button
                 type="button"
-                className="dock-export-btn icon-text"
+                className={"dock-export-btn icon-text" + (s.busy ? " is-busy" : "")}
                 disabled={s.busy || s.picking || !s.slots.length}
                 onClick={() => exportStl()}
                 title={`以目前格式（${s.exportFormat.toUpperCase()}）立即匯出`}
               >
                 <DownloadIcon />
-                <span>匯出 {s.exportFormat.toUpperCase()}</span>
+                <span>{s.busy ? "處理中…" : `匯出 ${s.exportFormat.toUpperCase()}`}</span>
               </button>
             </div>
           </div>

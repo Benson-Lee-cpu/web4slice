@@ -15,7 +15,7 @@ export interface ViewSettings { bg: string; grid: string; odd: string; even: str
 export interface ErrorInfo { title: string; message: string; stack?: string; }
 export const DEFAULT_FORM: Form = { start: 1, end: 10, fbCm: 0, lrCm: 0, cxCm: 0, cyCm: 0, dth: 0, keepOri: true, meshDth: 0 };
 export const MAX_LAYERS = 5000;
-export const DEFAULT_COLORS = { bg: "#101216", grid: "#262B35", odd: "#E4DED4", even: "#9B9388" } as const;
+export const DEFAULT_COLORS = { bg: "#EEF0EA", grid: "#B4C2B6", odd: "#E3E0D3", even: "#7C9787" } as const;
 
 const FORMAT_STORAGE_KEY = "web4slice.exportFormat";
 function loadSavedFormat(): ExportFormat {
