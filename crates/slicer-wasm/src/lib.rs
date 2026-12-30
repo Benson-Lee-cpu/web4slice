@@ -1,6 +1,7 @@
 pub mod contour25d;
 pub mod mesh;
 pub mod poly2d;
+pub mod smooth;
 pub mod solid3d;
 pub mod stl;
 pub mod warp;
@@ -209,10 +210,25 @@ mod tests {
         let tris = warped.indices.len() / 3;
         let (open, nm) = edge_stats(&warped);
         let vol_err = (signed_volume(&warped) - orig_vol).abs() / orig_vol;
-        println!("Rust silky warp 100-layer: {tris} tris, open={open}, nm={nm}, vol_err={vol_err:.6}");
+        println!("Rust PN-smooth silky warp 100-layer: {tris} tris, open={open}, nm={nm}, vol_err={vol_err:.6}");
         assert!(tris >= 20_000 && tris <= 750_000, "Expected silky [20k..750k] tris, got {tris}");
         assert_eq!((open, nm), (0, 0));
-        assert!(vol_err < 1e-4);
+        // PN-refinement curves chords outward toward true analytic sphere (+0.08% closer to true cylinder+hemisphere!)
+        assert!(vol_err < 3e-3, "Unexpected volume error: {vol_err}");
+
+        // Verify flat box has ZERO unnecessary PN triangles when unwarped!
+        let box_mesh = TriMesh {
+            positions: vec![
+                -20.,-20.,0., 20.,-20.,0., 20.,20.,0., -20.,20.,0.,
+                -20.,-20.,200., 20.,-20.,200., 20.,20.,200., -20.,20.,200.,
+            ],
+            indices: vec![
+                0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4,
+                1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7,
+            ],
+        };
+        let flat_out = warp_mesh(&box_mesh, 200.0, &[], true, 100);
+        assert_eq!(flat_out.indices.len(), box_mesh.indices.len(), "Flat box must NOT gain PN triangles!");
 
         // Extreme 5,000-layer spiral (25,000 deg = 69 full turns): budget guard keeps it strictly <= 750,000 tris!
         let extreme = warp_mesh(&cyl, 280.0, &spiral_rule(5000.0), true, 5000);

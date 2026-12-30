@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use crate::mesh::{pair_coplanar_quads, FacePoly, TriMesh};
+use crate::smooth::adaptive_pn_smooth;
 
 /// Hard triangle ceiling for continuous smooth warp: gives generous silky curvature
 /// while guaranteeing output always stays strictly under 750,000 triangles.
@@ -356,13 +357,16 @@ pub fn subdivide_quad_aware_z(mesh: &TriMesh, z_planes: &[f64]) -> TriMesh {
 }
 
 pub fn warp_mesh(mesh: &TriMesh, total_h: f64, rules: &[WarpRule], carry: bool, num_layers: u32) -> TriMesh {
+    // Plan B: Curvature-adaptive crease-preserving PN-Triangle refinement on curved regions
+    // (leaves flat boxes/frustums and sharp creases untouched with 0 extra faces!)
+    let refined = adaptive_pn_smooth(mesh);
     let (mandatory, smooth) = plan_warp_z_planes_split(total_h, rules, carry, num_layers);
     if mandatory.is_empty() && smooth.is_empty() {
-        return mesh.clone();
+        return refined;
     }
-    let polys = pair_coplanar_quads(mesh);
-    let z_planes = fit_planes_to_budget(mesh, &polys, total_h, mandatory, smooth, MAX_WARP_TRIS);
-    let mut sub = subdivide_quad_aware_z_with_polys(mesh, &polys, &z_planes);
+    let polys = pair_coplanar_quads(&refined);
+    let z_planes = fit_planes_to_budget(&refined, &polys, total_h, mandatory, smooth, MAX_WARP_TRIS);
+    let mut sub = subdivide_quad_aware_z_with_polys(&refined, &polys, &z_planes);
     if !rules.is_empty() && total_h > 0.0 {
         for v in sub.positions.chunks_exact_mut(3) {
             let (x, y, z) = (v[0] as f64, v[1] as f64, v[2] as f64);
