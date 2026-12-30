@@ -62,7 +62,7 @@ export class Viewport {
   private lastT = performance.now();
   private ro: ResizeObserver;
   private lastMid = 0;
-  private colors = { odd: "#E4DED4", even: "#9B9388", grid: "#262B35" };
+  private colors = { odd: "#DFD7CC", even: "#B4A99D", grid: "#C2B8AA" };
   private finish: MaterialFinish = "plaster";
   private edges = false;
   private edgeMat!: EdgeMaterial;
@@ -97,19 +97,19 @@ export class Viewport {
   private constructor(private host: HTMLElement) {
     this.cam.up.set(0, 0, 1);
 
-    // 3-point architectural studio lighting rig
-    const hemi = new THREE.HemisphereLight(0xf6f3ee, 0x222630, 1.35);
+    // 3-point warm architectural studio lighting rig
+    const hemi = new THREE.HemisphereLight(0xfffdf9, 0xcec4b5, 1.35);
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff5e8, 1.85);
+    const keyLight = new THREE.DirectionalLight(0xfff4e6, 1.55);
     keyLight.position.set(1.4, -1.2, 2.2);
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xb8cde8, 0.95);
+    const rimLight = new THREE.DirectionalLight(0xe8e0d5, 0.72);
     rimLight.position.set(-1.6, 1.5, 1.15);
     this.scene.add(rimLight);
 
-    const fillLight = new THREE.DirectionalLight(0xdde4f0, 0.45);
+    const fillLight = new THREE.DirectionalLight(0xede8e1, 0.48);
     fillLight.position.set(-0.9, -1.4, 0.45);
     this.scene.add(fillLight);
 
@@ -119,9 +119,9 @@ export class Viewport {
   private async attach(r: any, host: HTMLElement) {
     this.r = r;
     r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-    r.setClearColor(0x101216);
+    r.setClearColor(0xefece6);
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.04;
+    r.toneMappingExposure = 1.02;
 
     this.edgeMat = await createEdgeMaterial(this.backend !== "WebGL2");
     const fp = FINISH_PARAMS[this.finish];
@@ -399,7 +399,7 @@ export class Viewport {
     if (pathPts && pathPts.length >= 6) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(pathPts, 3));
-      const mat = new THREE.LineBasicMaterial({ color: "#D9822B", depthTest: false, transparent: true, opacity: 0.92 });
+      const mat = new THREE.LineBasicMaterial({ color: "#9A6852", depthTest: false, transparent: true, opacity: 0.92 });
       const line = new THREE.Line(geo, mat);
       line.renderOrder = 10;
       g.add(line);
@@ -414,7 +414,7 @@ export class Viewport {
       ];
       const pGeo = new THREE.BufferGeometry();
       pGeo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-      const pMat = new THREE.LineBasicMaterial({ color: "#E5923D", transparent: true, opacity: 0.55 });
+      const pMat = new THREE.LineBasicMaterial({ color: "#B0826B", transparent: true, opacity: 0.55 });
       g.add(new THREE.LineSegments(pGeo, pMat));
     }
     this.trajectory = g;
@@ -452,7 +452,7 @@ export class Viewport {
     g0.dispose();
     g.setAttribute("bary", new THREE.BufferAttribute(baryAttribute(g.getAttribute("position").count).slice(0, g.getAttribute("position").count * 3), 3));
     (g as any).boundsTree = new MeshBVH(g);
-    this.pickEdge = await createEdgeMaterial(this.backend !== "WebGL2", "#E4DED4");
+    this.pickEdge = await createEdgeMaterial(this.backend !== "WebGL2", "#DFD7CC");
     this.pickEdge.setEnabled(true);
     const mesh = new THREE.Mesh(g, this.pickEdge.material as THREE.Material);
     mesh.raycast = acceleratedRaycast as any;

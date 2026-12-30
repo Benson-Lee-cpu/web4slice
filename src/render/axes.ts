@@ -48,8 +48,8 @@ export function buildAxes(d: Dims, gridColor: string): Group {
   for (const v of [...ty, D]) grid.push(ox, oy + v, oz, ox + W, oy + v, oz);
   seg(grid, gridColor, 0.85);
 
-  // Outer perimeter hairline frame slightly brighter than interior grid
-  const frameCol = new Color(gridColor).offsetHSL(0, 0, 0.08);
+  // Outer perimeter hairline frame slightly deeper than interior grid for crisp grounding
+  const frameCol = new Color(gridColor).offsetHSL(0, 0, -0.10);
   seg(
     [
       ox, oy, oz, ox + W, oy, oz,
@@ -58,13 +58,13 @@ export function buildAxes(d: Dims, gridColor: string): Group {
       ox, oy + D, oz, ox, oy, oz,
     ],
     frameCol,
-    0.95
+    0.9
   );
 
-  // Harmonized architectural axis lines
-  seg([ox, oy, oz, ox + W, oy, oz], "#D96060");
-  seg([ox, oy, oz, ox, oy + D, oz], "#5CB874");
-  seg([ox, oy, oz, ox, oy, oz + H], "#5B96D9");
+  // Harmonized warm Morandi axis lines
+  seg([ox, oy, oz, ox + W, oy, oz], "#B86F63");
+  seg([ox, oy, oz, ox, oy + D, oz], "#6D8A70");
+  seg([ox, oy, oz, ox, oy, oz + H], "#6A849E");
 
   const m = Math.max(W, D, H) * 0.018 + 0.6;
   const tk: number[] = [];
@@ -74,7 +74,7 @@ export function buildAxes(d: Dims, gridColor: string): Group {
   for (const v of lx) label(fmt(v), ox + v, oy - m * 2.2, oz);
   for (const v of ly) if (v > 0) label(fmt(v), ox - m * 2.2, oy + v, oz);
   for (const v of lz) if (v > 0) label(fmt(v), ox - m * 2.2, oy - m * 2.2, oz + v);
-  seg(tk, "#5C6473", 0.9);
+  seg(tk, "#8E8479", 0.85);
 
   // Endpoint dimension callouts
   label(fmt(W), ox + W, oy - m * 2.2, oz, "end");
@@ -84,9 +84,9 @@ export function buildAxes(d: Dims, gridColor: string): Group {
   label("Y", ox, oy + D + m * 3.8, oz, "title y");
   label("Z", ox, oy, oz + H + m * 3.8, "title z");
 
-  // Signature warm copper crosshair at rule origin (model XY center)
+  // Signature muted terracotta crosshair at rule origin (model XY center)
   const c = Math.max(W, D) * 0.045 + 1.2;
-  seg([-c, 0, oz + 0.05, c, 0, oz + 0.05, 0, -c, oz + 0.05, 0, c, oz + 0.05], "#D9822B");
+  seg([-c, 0, oz + 0.05, c, 0, oz + 0.05, 0, -c, oz + 0.05, 0, c, oz + 0.05], "#9A6852");
   return g;
 }
 

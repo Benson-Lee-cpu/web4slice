@@ -238,7 +238,7 @@ function StudioDrawer({
                 }}
               >
                 <span className="rail-ico">{st.icon}</span>
-                <span className="rail-lbl">{st.label}</span><span className="rail-en">{st.en}</span>
+                <span className="rail-lbl">{st.label}</span>
                 {badgeCount > 0 && <span className="rail-badge num">{badgeCount}</span>}
               </button>
             );
@@ -265,7 +265,7 @@ function StudioDrawer({
               <div className="drawer-head-row">
                 <span className="drawer-ico">{curStep.icon}</span>
                 <h2>{curStep.title}</h2>
-                <span className="step-counter num">STEP 0{stepIdx + 1} / 0{STEPS.length} · {curStep.en}</span>
+                <span className="step-counter num">0{stepIdx + 1} / 0{STEPS.length}</span>
               </div>
               <p className="drawer-sub">{curStep.subtitle}</p>
             </div>
@@ -1058,7 +1058,7 @@ export function App() {
                 <div className="empty-icon">
                   <CubeIcon />
                 </div>
-                <span className="empty-kicker">DROP MODEL / 拖放匯入</span><h2>拖放 3D 模型到此處開始</h2>
+                <h2>拖放 3D 模型到此處開始</h2>
                 <p>支援 STL、3MF、OBJ 與 PLY 格式，所有幾何運算皆於本機瀏覽器執行。</p>
                 <div className="empty-actions">
                   <button type="button" className="btn-secondary icon-text" onClick={() => fileDropRef.current?.click()}>
